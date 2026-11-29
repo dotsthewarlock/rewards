@@ -93,6 +93,29 @@ with sync_playwright() as p:
     assert "SYNTHETIC_SECRET" not in json.dumps(packet) and "TEST_SECRET_CARD" not in json.dumps(packet)
     assert "000000000000000000000000000001" not in json.dumps(packet)
     assert page.evaluate("JSON.stringify(Object.entries(localStorage).sort())===window.before && window.merchantActions===0")
+    # Current-document export observes ordinary wizard modals without a recorder.
+    page.evaluate("""()=>{document.querySelector('.bcr-redemption').insertAdjacentHTML('beforeend',
+      '<dialog id="ordinary-modal">PRIVATE_MODAL_TEXT</dialog><div class="modal show" hidden>PRIVATE_HIDDEN</div>');
+      document.body.insertAdjacentHTML('beforeend','<div role="dialog" id="unrelated-modal">PRIVATE_OUTSIDE</div>')}""")
+    def exported_dialog():
+        host.get_by_role("button",name="Refresh connection").click()
+        with page.expect_download() as dl:
+            host.get_by_role("button",name="Export diagnostics").click()
+        evidence=json.loads(Path(dl.value.path()).read_text())
+        assert len(evidence["records"])==1 and "events" not in evidence
+        assert all(secret not in json.dumps(evidence) for secret in ("PRIVATE_MODAL_TEXT","PRIVATE_HIDDEN","PRIVATE_OUTSIDE"))
+        return evidence["records"][0]["report"]["controls"]["dialog"]
+    assert exported_dialog()["visible"]==0
+    # Use a non-modal open dialog for this workspace interaction fixture;
+    # a top-layer modal would legitimately block the bookmarklet's controls.
+    page.evaluate("document.getElementById('ordinary-modal').show()")
+    assert exported_dialog()["visible"]==1
+    expect(host).to_contain_text("A dialog or modal is visible in the merchant wizard")
+    page.evaluate("document.getElementById('ordinary-modal').close()")
+    assert exported_dialog()["visible"]==0
+    page.evaluate("document.getElementById('ordinary-modal').remove();document.getElementById('unrelated-modal').remove();document.querySelector('.modal.show').remove()")
+    assert page.evaluate("JSON.stringify(Object.entries(localStorage).sort())===window.before && window.merchantActions===0")
+    print("Packaged bookmarklet ordinary modal current-document evidence, visibility, scope and privacy PASS",flush=True)
     host.get_by_role("button",name="Rewards",exact=True).click()
     page.evaluate("document.body.dataset.slug='CA1126PZFT'")
     host.get_by_role("button",name="Download CSV").click()

@@ -319,6 +319,48 @@ with TemporaryDirectory() as profile, sync_playwright() as p:
         worker.evaluate("async events=>chrome.storage.local.set({structuralEvents:events})",timeline["events"])
         assert not worker.evaluate("async()=> (await diagnostics()).blocked")
         print("bounded deduplicated diagnostic timeline retains repeated states and fixed reasons PASS",flush=True)
+        # Ordinary wizard modals: actual passive observation and retained timeline.
+        page.evaluate("document.body.dataset.slug='CA1126VANW'")
+        page.wait_for_timeout(600)
+        def modal_state(expected):
+            return worker.evaluate("""async expected=>{for(let i=0;i<50;i++){
+              const d=await diagnostics(),e=d.events.at(-1);
+              if(e&&d.records[e.snapshot].report.controls.dialog.visible===expected)return d;
+              await new Promise(r=>setTimeout(r,100));
+            }throw Error('modal state not persisted')}""",expected)
+        initial_modal=modal_state(0)
+        page.evaluate("""()=>{document.querySelector('.bcr-redemption').insertAdjacentHTML('beforeend',
+          '<dialog id="ordinary-modal">PRIVATE_MODAL_TEXT</dialog>');
+          document.body.insertAdjacentHTML('beforeend','<div role="dialog" id="unrelated-modal">PRIVATE_OUTSIDE</div>')}""")
+        page.wait_for_timeout(600)
+        assert (modal_state(0)["events"]==initial_modal["events"])
+        page.evaluate("document.getElementById('ordinary-modal').showModal()")
+        shown=modal_state(1)
+        assert len(shown["events"])==len(initial_modal["events"])+1
+        page.evaluate("document.getElementById('ordinary-modal').setAttribute('data-unobserved','PRIVATE_ATTR')")
+        page.wait_for_timeout(600)
+        assert modal_state(1)["events"]==shown["events"]
+        page.evaluate("document.getElementById('ordinary-modal').close()")
+        closed=modal_state(0)
+        assert closed["events"][-1]["snapshot"]==initial_modal["events"][-1]["snapshot"]
+        page.evaluate("document.getElementById('ordinary-modal').remove()")
+        page.evaluate("""()=>{document.querySelector('.bcr-redemption').insertAdjacentHTML('beforeend',
+          '<div class="modal" id="ordinary-modal">PRIVATE_MODAL_TEXT</div>');
+          document.getElementById('ordinary-modal').classList.add('show')}""")
+        shown=modal_state(1)
+        page.evaluate("document.getElementById('ordinary-modal').setAttribute('inert','')")
+        hidden=modal_state(0)
+        page.evaluate("document.getElementById('ordinary-modal').removeAttribute('inert')")
+        shown=modal_state(1)
+        worker.evaluate("chrome.storage.local.set({diagnosticsEnabled:false})")
+        page.evaluate("document.getElementById('ordinary-modal').classList.remove('show')")
+        page.wait_for_timeout(600)
+        assert worker.evaluate("async()=> (await diagnostics()).events")==shown["events"]
+        assert "PRIVATE_MODAL_TEXT" not in json.dumps(shown) and "PRIVATE_OUTSIDE" not in json.dumps(shown)
+        page.evaluate("document.getElementById('ordinary-modal').remove();document.getElementById('unrelated-modal').remove()")
+        worker.evaluate("chrome.storage.local.set({diagnosticsEnabled:true})")
+        assert page.evaluate("JSON.stringify(Object.entries(localStorage).sort())===window.before && window.clicks===0")
+        print("Packaged MV3 ordinary modal appearance/dismissal, scope, privacy, deduplication and opt-out PASS",flush=True)
         # Explicit edits only after replacing the fixture's pending row with ready.
         page.evaluate("""()=>{document.body.dataset.slug='CA1126VANW';localStorage.setItem('bs_rewards:CA1126VANW:queue',JSON.stringify([{id:'legacy',code:'000000000000000000000000000001',state:'queued'}]));}""")
         page.bring_to_front()
