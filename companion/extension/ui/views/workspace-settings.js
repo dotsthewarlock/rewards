@@ -26,7 +26,7 @@ function currentEvidence(r){
    else if(!submit.actionable)body+='<p>Submit control is visible but unavailable.</p>';
  }
  if(c.errors?.present)body+='<p>An error container exists; this does not mean an error occurred.</p>';
- if(c.dialog?.visible)body+='<p>A dialog is visible. Follow the merchant instructions; do not bypass it.</p>';
+ if(c.dialog?.visible)body+='<p>A dialog or modal is visible in the merchant wizard. Follow the merchant instructions; this observation does not identify its purpose or authorize an action.</p>';
  const controls=[['Form','form'],['Barcode field','serial'],['Active step','activeStep'],['Email field','email'],['Confirm email','confirmEmail'],['Terms control','terms'],['Submit controls','submit'],['Confirmation','confirmation'],['Claim another','another'],['Error containers','errors'],['Dialog','dialog']];
  body+='<details><summary>Observed control counts</summary><ul class="list">'+controls.filter(([,k])=>c[k]).map(([name,k])=>'<li><strong>'+esc(name)+'</strong><p>'+c[k].present+' present · '+c[k].visible+' visible · '+c[k].actionable+' available for interaction</p></li>').join('')+'</ul>'+(r.labels?.length?'<p>Recognized labels: '+esc(r.labels.join(' · '))+'</p>':'')+'</details>';
  return body;

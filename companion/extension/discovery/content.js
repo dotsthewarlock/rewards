@@ -31,7 +31,7 @@
     observer.observe(document.body,{attributes:true,attributeFilter:['data-slug'],childList:true});
     if(root){
       observer.observe(root,{subtree:true,childList:true,attributes:true,characterData:true,
-        attributeFilter:['class','style','hidden','disabled','readonly','aria-hidden','aria-disabled','aria-modal','data-step']});
+        attributeFilter:['class','style','hidden','disabled','readonly','aria-hidden','aria-disabled','aria-modal','role','open','inert','data-step']});
 
     }else{
       observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class','id','data-slug']});

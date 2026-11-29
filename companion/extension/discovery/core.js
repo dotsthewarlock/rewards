@@ -11,7 +11,7 @@
     confirmEmail:'#workflow_data_email_confirmation', terms:'#workflow_data_terms_of_service',
     submit:'input[name="commit"],button[name="commit"]', confirmation:'.confirmation-block',
     rewardFields:'.codes-container', another:'.btn-claim-another-code',
-    errors:'#target_errors,.form-error-inner', dialog:'[role="dialog"],[aria-modal="true"]',
+    errors:'#target_errors,.form-error-inner', dialog:'[role="dialog"],[aria-modal="true"],dialog[open],.modal.show',
     hidden:'input[type="hidden"]'
   });
   const vocabulary=Object.freeze(['Get My Bonus','Next','Back','Show & Email Code','Submit',
