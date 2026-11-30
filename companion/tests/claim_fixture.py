@@ -940,6 +940,36 @@ submit.addEventListener('click',()=>{{window.merchantActions++;errors.innerHTML=
             page.evaluate("""([p,mode])=>{const set=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k===p+'queue'&&JSON.parse(v).some(r=>r.v154Retry===1)){if(mode==='throw')throw Error('retry budget write');return;}return set.call(this,k,v);}}""",[prefix,mode])
             review()
             assert cache()==before and page.evaluate("window.nextActions+window.merchantActions")==0
+        # A changed/replaced node during asynchronous exact-history lookup
+        # is not the reviewed field, even when it has the same visible code.
+        for mode in ("replace","host","active"):
+            seed()
+            before=cache()
+            load()
+            page.evaluate("""([p,mode])=>{const digest=crypto.subtle.digest.bind(crypto.subtle);crypto.subtle.digest=async(...args)=>{const h=await digest(...args);if(mode==='replace')serial.replaceWith(serial.cloneNode(true));if(mode==='host'){const el=document.createElement('div');el.id='rewards-companion-dev';document.body.append(el);}if(mode==='active'){const a=JSON.parse(localStorage.getItem(p+'active'));a.ts++;localStorage.setItem(p+'active',JSON.stringify(a));}return h;};}""",[prefix,mode])
+            review()
+            after=cache()
+            if mode=="active":
+                assert all(after[k]==before[k] for k in ("queue","history","giftcards"))
+                assert json.loads(after["active"])["ts"]!=json.loads(before["active"])["ts"]
+            else: assert after==before
+            assert page.evaluate("window.nextActions+window.merchantActions")==0,mode
+        # Storage drift during the pre-final mousedown must fence the click.
+        seed()
+        load()
+        page.evaluate("""p=>next.addEventListener('mousedown',()=>{const a=JSON.parse(localStorage.getItem(p+'active'));a.ts++;localStorage.setItem(p+'active',JSON.stringify(a));})""",prefix)
+        review()
+        assert page.evaluate("window.nextActions+window.merchantActions")==0
+        assert json.loads(cache()["queue"])[0]["v154Retry"]==1
+        # Existing shared lock also refuses the reviewed action.
+        seed()
+        before=cache()
+        load()
+        page.evaluate("()=>{navigator.locks.request('bs_rewards:companion:data-v1',()=>new Promise(r=>window.releaseFixture=r));}")
+        page.wait_for_function("typeof window.releaseFixture==='function'")
+        review()
+        assert cache()==before and page.evaluate("window.nextActions+window.merchantActions")==0
+        page.evaluate("releaseFixture()")
         print("v15.5 retained entry: manual challenge/repopulation, reviewed cancellation and exact resume, held/flag lineage, wrong/hidden/readonly/ambiguous/disabled/unknown/pending/exhausted/restriction/competing refusal, linked evidence, mousedown drift, recurring challenge, repeat and budget faults PASS",flush=True)
     finally:
         browser.close()

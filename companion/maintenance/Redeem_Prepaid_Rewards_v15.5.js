@@ -1816,7 +1816,6 @@
     const serial=PAGE.serial();
     if (serial&&successVisible(serial)&&serial.value!==item.code) return 'Visible barcode does not match the intended item — queue preserved';
     return 'Merchant entry is not uniquely visible, editable and ready (Next enabled) — queue preserved';
-  
   }
 
   function recoveryIdentity(binding,exact=false) {
@@ -2086,6 +2085,8 @@
       // otherwise ordinary legacy run. Do not infer one from a final step.
       if (!binding) binding=recoveryEntry(item);
       const identity=exact=>recoveryIdentity(binding,exact);
+      const lineage=()=>!binding?.reviewed||unchangedRecovery(currentSlug,binding.reviewed);
+      const effectIdentity=exact=>identity(exact)&&lineage()&&(!binding?.reviewed||!CAP.challengeVisible()&&!DOM.errorText());
       const refuseIdentity=()=>{UI.status('Recovery source identity unavailable — queue preserved; return to fresh code entry','pending');return false;};
       UI.status(`Processing …${cur.slice(-4)}`, 'pending');
 
@@ -2097,7 +2098,7 @@
       while (APPCTL.running&&!APPCTL.stopRequested&&ownsLegacy(currentSlug)) {
         if (binding?.retained&&!retainedReady(binding)) return refuseIdentity();
         if (!binding) binding=recoveryEntry(item);
-        if (!identity(false)) return refuseIdentity();
+        if (!identity(false)||!lineage()) return refuseIdentity();
         // Server-confirmed success is authoritative and must be captured before
         // any pending-state gate or navigation away from the credential page.
         if (DOM.done()) {
@@ -2175,6 +2176,7 @@
         const next = DOM.next();
         const codeInput = DOM.codeInput();
         if (next && visible(next)) {
+          if (binding?.reviewedNextSent) return refuseIdentity();
           if (binding&&!binding.bound) {
             if (!identity(false)) return refuseIdentity();
             DOM.setValue(binding.serial,cur,{enter:true,before:()=>identity(false),guard:()=>{binding.bound=true;return identity(true);}});
@@ -2191,12 +2193,12 @@
               return false;
             }
             const pre = DOM.signature();
-            if (!DOM.click(next,()=>identity(true)&&(!binding||DOM.next()===next)&&(!binding?.retained||retainedReady(binding)))) {
+            if (!DOM.click(next,()=>effectIdentity(true)&&(!binding||DOM.next()===next)&&(!binding?.retained||retainedReady(binding)))) {
               if (binding?.retained) return refuseIdentity();
               await sleep(CFG.pollMs);
               continue;
             }
-            if (binding?.retained) binding.retained=false;
+            if (binding?.retained) { binding.retained=false; binding.reviewedNextSent=true; }
             UI.status(`Clicked Next …${cur.slice(-4)}`, 'pending');
             const state=binding?await waitForBoundNext(next,binding):(await sleep(jitter()),await waitForActionChange(pre));
             if (state==='captcha'&&binding) return false;
@@ -2210,7 +2212,7 @@
               // Never retry Submit or an unclassified timeout.
               const ready=()=>APPCTL.running&&identity(true)&&!!binding?.bound&&DOM.next()===next&&
                 actionable(next)&&!DOM.email()&&!DOM.submit()&&!DOM.errorText()&&!CAP.challengeVisible();
-              if (!ready()) return false;
+              if (!ready()||!lineage()) return false;
               const row=QUEUE.find(currentSlug,item.id);
               if (row?.v154Retry===1) {
                 if (!flagItem(item,'repeat',ready)) return false;
@@ -2252,18 +2254,18 @@
         // is visible. Pending is created only immediately before a real submit.
         const emailInput = DOM.email();
         if (emailInput) {
-          if (!identity(true)) return refuseIdentity();
+          if (!effectIdentity(true)) return refuseIdentity();
           const email = SETTINGS.email(currentSlug);
           if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
             UI.status('Enter a valid email before redemption', 'error');
             return false;
           }
 
-          DOM.setValue(emailInput,email,{before:()=>identity(true)&&DOM.email()===emailInput,guard:()=>identity(true)&&DOM.email()===emailInput});
-          if (!identity(true)||!ownsLegacy(currentSlug)) return refuseIdentity();
+          DOM.setValue(emailInput,email,{before:()=>effectIdentity(true)&&DOM.email()===emailInput,guard:()=>effectIdentity(true)&&DOM.email()===emailInput});
+          if (!effectIdentity(true)||!ownsLegacy(currentSlug)) return refuseIdentity();
           const confirm = DOM.emailConfirm();
-          if (confirm) DOM.setValue(confirm,email,{before:()=>identity(true)&&DOM.emailConfirm()===confirm,guard:()=>identity(true)&&DOM.emailConfirm()===confirm});
-          if (!identity(true)||!ownsLegacy(currentSlug)) return refuseIdentity();
+          if (confirm) DOM.setValue(confirm,email,{before:()=>effectIdentity(true)&&DOM.emailConfirm()===confirm,guard:()=>effectIdentity(true)&&DOM.emailConfirm()===confirm});
+          if (!effectIdentity(true)||!ownsLegacy(currentSlug)) return refuseIdentity();
           const terms = DOM.terms();
           if (terms && !terms.checked) {
             terms.checked = true;
@@ -2271,7 +2273,7 @@
           }
 
           const duplicate=await HIST.has(currentSlug,cur);
-          if (!identity(true)||!ownsLegacy(currentSlug)||APPCTL.stopRequested) return refuseIdentity();
+          if (!effectIdentity(true)||!ownsLegacy(currentSlug)||APPCTL.stopRequested) return refuseIdentity();
           if (duplicate) {
             const ok=checkedTransition(item,'processing','duplicate','processing',null,'Became duplicate before submission',null);
             UI.status('Duplicate detected before submission — stopped','pending');
@@ -2281,7 +2283,7 @@
           UI.status(`Preparing submission …${cur.slice(-4)}…`, 'pending');
           await sleep(jitter());
           if (!APPCTL.running||APPCTL.stopRequested||!ownsLegacy(currentSlug)) return false;
-          if (!identity(true)) return refuseIdentity();
+          if (!identity(true)||!lineage()) return refuseIdentity();
           if (CAP.challengeVisible()) continue;
 
           const submit = DOM.submit();
@@ -2297,6 +2299,7 @@
             UI.status('Merchant error before submission — stopped without final click','pending');
             return false;
           }
+          if (!lineage()) return refuseIdentity();
           const submittedAt = Date.now();
           if (!checkedTransition(item,'processing','pending','processing','submitted','Submission intent recorded; awaiting confirmation',submittedAt,()=>identity(true))) {
             UI.status('Submission intent not durably verified — no final click','pending');
@@ -2474,6 +2477,10 @@
                 if (!ready()||!consumeRetry(item,ready)||!ready()) {
                   UI.status('Retained entry or retry allowance not verified — no merchant action','pending'); break;
                 }
+                const verified=recoverySnapshot(currentSlug),row=verified.rows?.find(r=>r.id===item.id&&r.code===item.code);
+                if (verified.blocked||!row||row.state!=='processing'||row.v154Retry!==1||row.submitted!=null||
+                    verified.active?.id!==row.id||verified.active.code!==row.code||verified.active.phase!=='processing'||!ready()) break;
+                currentBinding.reviewed=verified;
               }
               if (!(await APPCTL.redeem(item,currentBinding))) break;
               await sleep(jitter());
