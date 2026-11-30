@@ -255,8 +255,11 @@ for(const name of ['click','input','change','keydown','submit']) form.addEventLi
         browser.close()
 
 # Already visible synthetic confirmation; no legacy bootstrap or merchant action.
-def legacy_capture_fixture():
-    return success_fixture().replace("Eligible Card: "+OTHER,"Eligible Card: "+CODE).replace(FLAT,'<span class="text">PIN: 0000</span><span class="text">Bonus Code: 000012345678</span>').replace(
+def legacy_capture_fixture(seed=True):
+    html=success_fixture(seed=seed).replace("Eligible Card: "+OTHER,"Eligible Card: "+CODE).replace(FLAT,'<span class="text">PIN: 0000</span><span class="text">Bonus Code: 000012345678</span>')
+    if not seed:
+        return html
+    return html.replace(
         "window.merchantActions=0;", """const key='bs_rewards:CA1126VANW:active';
 const legacy=JSON.parse(localStorage.getItem(key));
 delete legacy.schema;delete legacy.attempt;

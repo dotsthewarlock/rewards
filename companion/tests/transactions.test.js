@@ -227,3 +227,16 @@ test('legacy active clear that succeeds before throwing verifies durable linked 
  assert.equal(read(s,'history').length,1);assert.equal(read(s,'giftcards').length,1);
  assert.equal((await captureLegacy(s)).ok,false);assert.equal(clears,1);
 });
+
+test('legacy capacity, same-source and same-credential conflicts do not write',async()=>{
+ for(const mutate of [
+   s=>s.map.set(key('giftcards'),JSON.stringify(Array.from({length:999},(_,i)=>({gcNumber:'other-'+i,gcPin:'fixture'})))),
+   s=>s.map.set(key('history'),JSON.stringify(Array.from({length:999},()=>({code:other})))),
+   s=>s.map.set(key('giftcards'),JSON.stringify([{...card,slug,sourceRedemptionCode:other}])),
+   s=>s.map.set(key('giftcards'),JSON.stringify([{...card,slug,gcPin:'9999'}])),
+   s=>s.map.set(key('queue'),JSON.stringify(read(s,'queue').map((r,i)=>i?r:{...r,state:'complete'})))
+ ]){
+   const s=legacyStore();mutate(s);const before=[...s.map];
+   assert.equal((await captureLegacy(s)).ok,false);assert.deepEqual([...s.map],before);
+ }
+});

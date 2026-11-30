@@ -538,12 +538,14 @@ with TemporaryDirectory() as profile, sync_playwright() as p:
         print("MV3 explicit linked reconciliation, mismatch, stale target and replay rejected PASS",flush=True)
         # Real packaged worker/content and trusted workspace sender; synthetic-only.
         legacy_url=URL+"?legacy=1"
+        retained_url=URL+"?retained-legacy=1"
         ctx.route(legacy_url,lambda route:route.fulfill(status=200,content_type="text/html",body=legacy_capture_fixture()))
+        ctx.route(retained_url,lambda route:route.fulfill(status=200,content_type="text/html",body=legacy_capture_fixture(seed=False)))
         legacy_panel=ctx.new_page()
         try:
             legacy_panel.goto(f"chrome-extension://{ext_id}/index.html")
-            def reset_legacy():
-                page.goto(legacy_url)
+            def reset_legacy(retained=False):
+                page.goto(retained_url if retained else legacy_url)
                 page.bring_to_front()
                 worker.evaluate("""async id=>{for(let i=0;i<50;i++){const r=await inspectTab(id);if(r.recovery?.kind==='legacy')return r;await new Promise(r=>setTimeout(r,100));}throw Error('no legacy target')}""",tab)
                 return legacy_panel.evaluate("()=>chrome.runtime.sendMessage({type:'companion.workspace',op:'inspect'})")
@@ -572,6 +574,12 @@ with TemporaryDirectory() as profile, sync_playwright() as p:
             token=prepare(t)
             page.locator(".confirmation-block").evaluate("el=>el.replaceWith(el.cloneNode(true))")
             assert not confirm_legacy(t,token)["ok"] and queue_snapshot(page)==before
+            # The legacy overlay and bookmarklet host are independent
+            # negative evidence even when no stored lock is present.
+            for element_id in ("bsp","rewards-companion-dev"):
+                page.evaluate("id=>{const node=document.createElement('div');node.id=id;document.body.append(node)}",element_id)
+                assert not legacy_command("prepareLegacyCapture",t)["ok"] and queue_snapshot(page)==before
+                page.evaluate("id=>document.getElementById(id).remove()",element_id)
             token=prepare(t)
             hold_lock(page)
             assert not confirm_legacy(t,token)["ok"] and queue_snapshot(page)==before
@@ -591,11 +599,16 @@ with TemporaryDirectory() as profile, sync_playwright() as p:
                         fault_in_world(cdp,world,"globalThis.restoreCaptureWrite()")
                         cdp.detach()
                     assert not confirm_legacy(t,token)["ok"]
+                    retained=queue_snapshot(page)
+                    old_target=t
+                    state=reset_legacy(retained=True);t=state["target"]
+                    assert queue_snapshot(page)==retained and t["documentToken"]!=old_target["documentToken"]
+                    assert not confirm_legacy(old_target,token)["ok"]
                     token=prepare(t)
                     assert confirm_legacy(t,token)=={"ok":True,"status":"complete"}
                     assert_captured(page)
                     assert not confirm_legacy(t,token)["ok"]
-            print("Packaged MV3 legacy capture-only: trusted sender, masked/cancel/stale fingerprint, ownership, eight write faults, fresh review and no replay/advance PASS",flush=True)
+            print("Packaged MV3 legacy capture-only: trusted sender, masked/cancel/stale fingerprint, ownership, eight write faults, fresh-document exact recovery and no replay/advance PASS",flush=True)
         finally:
             legacy_panel.close()
             page.bring_to_front()
