@@ -585,11 +585,12 @@ def _exercise_v154(playwright):
 window.merchantActions=0;window.nextActions=0;window.seen=[];window.mode='success';
 const serial=document.querySelector('.wizard-serial-number'),next=document.querySelector('#next'),email=document.querySelector('#workflow_data_email'),submit=document.querySelector('[name=commit]'),errors=document.querySelector('#target_errors');
 serial.addEventListener('input',()=>{{next.disabled=!/^\\d{{30}}$/.test(serial.value)}});
-next.addEventListener('click',()=>{{window.nextActions++;window.seen.push(serial.value);if(window.mode==='restriction'){{errors.innerHTML='<div class="form-error-inner">Too many requests</div>';return;}}if(window.mode==='invalid'&&serial.value==='{CODE}'){{errors.innerHTML='<div class="form-error-inner">Invalid barcode</div>';setTimeout(()=>{{errors.innerHTML='';serial.value='';next.disabled=true;}},500);return;}}if(window.mode==='repeat'||(window.mode==='retry'&&window.nextActions===1))return;next.hidden=true;serial.readOnly=true;email.hidden=false;submit.hidden=false;}});
+next.addEventListener('click',()=>{{window.nextActions++;window.seen.push(serial.value);if(window.mode==='restriction'){{errors.innerHTML='<div class="form-error-inner">Too many requests</div>';return;}}if(window.mode==='invalid'&&serial.value==='{CODE}'){{errors.innerHTML='<div class="form-error-inner">Invalid barcode</div>';setTimeout(()=>{{errors.innerHTML='';serial.value='';next.disabled=true;}},1800);return;}}if(window.mode==='repeat'||(window.mode==='retry'&&window.nextActions===1)){{next.disabled=true;setTimeout(()=>next.disabled=false,350);return;}}next.hidden=true;serial.readOnly=true;email.hidden=false;submit.hidden=false;}});
 submit.addEventListener('click',()=>{{window.merchantActions++;errors.innerHTML='<div class="form-error-inner">Too many requests</div>';}});
 </script></body>"""
         welcome=entry+"?welcome=1"
-        welcome_html=html.replace('<input class="wizard-serial-number"><button type="button" id="next" disabled>Next</button>','<input class="wizard-serial-number" hidden><button type="button" id="next" hidden disabled>Next</button><button type="button">Get My Bonus</button>')
+        welcome_html=html.replace('<input class="wizard-serial-number"><button type="button" id="next" disabled>Next</button>','<input class="wizard-serial-number" hidden><button type="button" id="next" hidden disabled>Next</button><button type="button" id="greeting">Get My Bonus</button>')
+        welcome_html=welcome_html.replace('</script>',"document.querySelector('#greeting').addEventListener('click',()=>{document.querySelector('#greeting').hidden=true;serial.hidden=false;next.hidden=false;});</script>")
         def route_fixture(route):
             if route.request.url==entry: route.fulfill(status=200,content_type="text/html",body=html)
             elif route.request.url==welcome: route.fulfill(status=200,content_type="text/html",body=welcome_html)
@@ -624,7 +625,7 @@ submit.addEventListener('click',()=>{{window.merchantActions++;errors.innerHTML=
         assert q[0]["v154Flag"]["active"]==original["active"]
         assert saved["active"] is None and saved["history"]==original["history"] and saved["giftcards"]==original["giftcards"]
         assert q[1]==json.loads(original["queue"])[1] and page.evaluate("window.nextActions+window.merchantActions")==0
-        page.goto(entry)
+        page.goto(welcome)
         load()
         assert cache()==saved
         # Both current and frozen older readers exclude duplicate-state rows on import.
@@ -673,6 +674,30 @@ submit.addEventListener('click',()=>{{window.merchantActions++;errors.innerHTML=
             page.wait_for_timeout(200)
             assert cache()==before
             assert page.evaluate("window.nextActions+window.merchantActions")==0
+        # Frozen v15, v15.2 and v15.3 actual queue import paths must not select
+        # or recreate the excluded code (no other eligible row in this fixture).
+        for version,old_path in (("15",base.parent/"redeem/Redeem_Prepaid_Rewards_v15.js"),("15.2",base/"maintenance/Redeem_Prepaid_Rewards_v15.2.js"),("15.3",base/"maintenance/Redeem_Prepaid_Rewards_v15.3.js")):
+            page.goto(entry)
+            page.evaluate("([p,row])=>{localStorage.clear();localStorage.setItem(p+'queue',JSON.stringify([row]));}",[prefix,q[0]])
+            page.evaluate(old_path.read_text())
+            page.wait_for_function("p=>localStorage.getItem(p+'lock')===null",arg=prefix)
+            page.locator("#bsinput").fill(CODE)
+            page.locator("#bsadd").click()
+            page.wait_for_function("p=>JSON.parse(localStorage.getItem(p+'queue')).length===2",arg=prefix)
+            assert all(row["state"]=="duplicate" for row in json.loads(cache()["queue"])),version
+            assert json.loads(cache()["queue"])[0]==q[0]
+            assert page.evaluate("window.nextActions+window.merchantActions")==0
+        # An already consumed retry cannot restart after reload, even on explicit resume.
+        seed(entry,False,"success")
+        page.evaluate("""p=>{const rows=JSON.parse(localStorage.getItem(p+'queue'));rows[0].state='processing';rows[0].v154Retry=1;localStorage.setItem(p+'queue',JSON.stringify(rows));localStorage.setItem(p+'active',JSON.stringify({id:rows[0].id,code:rows[0].code,phase:'processing',ts:1}));}""",prefix)
+        before=cache()
+        load()
+        assert cache()==before
+        page.locator("#bsplay").click()
+        page.wait_for_function("window.merchantActions===1")
+        idle()
+        assert page.evaluate("window.seen")==[OTHER]
+        assert json.loads(cache()["queue"])[0]["v154Flag"]["kind"]=="exhausted"
         # One actual same-context Next retry; repeat is excluded without final action.
         for mode in ("retry","repeat","invalid","restriction"):
             seed(entry,False,mode)

@@ -501,7 +501,7 @@
   // The frozen readers already exclude duplicate rows from selection and reimport.
   // For a flag this is an exclusion marker, NOT a redemption or a rejection.
   const flagged=row=>row?.state==='duplicate'&&row.v154Flag?.version===1;
-  const flagNote=kind=>kind==='unknown'?'Set aside — submission outcome unknown':kind==='invalid'?'Flagged — pre-submit barcode rejected':'Flagged — pre-submit step did not advance twice';
+  const flagNote=kind=>kind==='unknown'?'Set aside — submission outcome unknown':kind==='invalid'?'Flagged — pre-submit barcode rejected':kind==='exhausted'?'Flagged — pre-submit retry budget already consumed':'Flagged — pre-submit step did not advance twice';
   const RECOVERY_VERIFIED = 'Exact pending reward verified; explicit resume required';
   const RESTRICTION_HOLD = 'Merchant restriction before final submission; explicit resume required';
   const RECOVERY_NAMES = ['queue','active','history','giftcards'];
@@ -520,8 +520,8 @@
         if (row.v154Retry!==undefined&&row.v154Retry!==1) throw Error('invalid retry budget');
         if (row.v154Flag!==undefined) {
           const e=row.v154Flag;
-          if (!e||e.version!==1||!['unknown','invalid','repeat'].includes(e.kind)||!e.row||
-              e.row.id!==row.id||e.row.code!==row.code||!['pending','processing'].includes(e.row.state)||
+          if (!e||e.version!==1||!['unknown','invalid','repeat','exhausted'].includes(e.kind)||!e.row||
+              e.row.id!==row.id||e.row.code!==row.code||!['pending','processing','queued'].includes(e.row.state)||
               !['duplicate','complete'].includes(row.state)||!(e.active===null||typeof e.active==='string')) throw Error('invalid flag');
           if (rows.some(other=>other!==row&&other.code===row.code&&other.state!=='duplicate')) throw Error('excluded code conflict');
         }
@@ -545,7 +545,7 @@
         unresolved.length===1&&!invalid?target:null;
       return {raw,rows,active,blocked:!!invalid||unresolved.length>0,target:eligible?target:null,
         partial,flags,held:rows.some(row=>['queued','processing'].includes(row.state)&&row.note===RESTRICTION_HOLD),
-        explicit:processing.length>0||flags.length>0||rows.some(row=>row.state==='complete'&&row.note===RECOVERY_VERIFIED)};
+        explicit:processing.length>0||flags.length>0||rows.some(row=>row.state==='complete'&&row.note===RECOVERY_VERIFIED||row.state==='queued'&&row.v154Retry===1)};
     } catch (_) { return {blocked:true,target:null}; }
   }
   const unchangedRecovery=(slug,s)=>!!s.raw&&RECOVERY_NAMES.every(n=>localStorage.getItem(keyFor(slug,n))===s.raw[n]);
@@ -586,9 +586,15 @@
       if (!row||!guard()||!ownsLegacy(slug)||APPCTL.stopRequested||
           s.rows.some(r=>r!==row&&r.code===row.code&&r.state!=='duplicate')) return false;
       const partial=s.partial===row;
-      if (kind==='unknown'&&!partial&&s.target!==row) return false;
-      if (kind!=='unknown'&&(s.blocked||row.state!=='processing'||row.submitted||
-          s.active?.id!==row.id||s.active.code!==row.code||s.active.phase!=='processing')) return false;
+      if (kind==='unknown'&&!partial&&(s.target!==row||row.state!=='pending')) return false;
+      if (kind!=='unknown') {
+        if (s.blocked||row.submitted) return false;
+        if (kind==='exhausted') {
+          if (row.v154Retry!==1||!['processing','queued'].includes(row.state)||
+              (row.state==='processing'&&(s.active?.id!==row.id||s.active.code!==row.code||s.active.phase!=='processing'))||
+              (row.state==='queued'&&s.active)) return false;
+        } else if (row.state!=='processing'||s.active?.id!==row.id||s.active.code!==row.code||s.active.phase!=='processing') return false;
+      }
       const current=()=>guard()&&ownsLegacy(slug)&&!APPCTL.stopRequested&&unchangedRecovery(slug,s);
       if (!partial) {
         if (!current()) return false;
@@ -1709,6 +1715,24 @@
   // Claim Another is a transaction boundary. The old success DOM can remain alive
   // briefly while navigation starts, so never let the queue select another item
   // until the success page is gone and the redemption-entry fingerprint is ready.
+  // Observe a real reversible pre-final transition: the same Next control
+  // becomes unavailable and then ready again, without a different wizard stage.
+  // No plain timeout, arbitrary merchant message, or final click qualifies.
+  async function waitForBoundNext(next,binding) {
+    const start=Date.now();
+    let unavailable=false;
+    while (APPCTL.running&&!APPCTL.stopRequested&&ownsLegacy(currentSlug)&&Date.now()-start<CFG.actionTimeoutMs) {
+      if (!recoveryIdentity(binding,true)) return 'identity';
+      if (CAP.challengeVisible()) return 'captcha';
+      if (DOM.errorText()) return 'error';
+      if (DOM.email()||DOM.submit()||DOM.next()!==next) return 'change';
+      if (!actionable(next)) unavailable=true;
+      else if (unavailable) return 'ready-again';
+      await sleep(CFG.pollMs);
+    }
+    return 'timeout';
+  }
+
   async function waitForEligibleEntry() {
     const start=Date.now();
     while (APPCTL.running&&!APPCTL.stopRequested&&ownsLegacy(currentSlug)&&Date.now()-start<CFG.actionTimeoutMs) {
@@ -1953,7 +1977,7 @@
           }
         }
         const item=rows.find(row=>row.state==='queued');
-        if (item&&rows.filter(row=>row.code===item.code&&row.state!=='duplicate').length!==1) return null;
+        if (item&&(item.v154Retry===1||rows.filter(row=>row.code===item.code&&row.state!=='duplicate').length!==1)) return null;
         if (binding&&(!item||item.id!==binding.id||item.code!==binding.code)) return null;
         const current=()=>!APPCTL.stopRequested&&ownsLegacy(slug)&&PAGE.slug()===slug&&recoveryIdentity(binding)&&unchangedRecovery(slug,initial);
         const write=(name,value)=>{
@@ -2129,17 +2153,17 @@
               continue;
             }
             UI.status(`Clicked Next …${cur.slice(-4)}`, 'pending');
-            await sleep(jitter());
-            const state = await waitForActionChange(pre);
+            const state=binding?await waitForBoundNext(next,binding):(await sleep(jitter()),await waitForActionChange(pre));
             if (state === 'captcha' && !(await CAP.waitIfNeeded())) {
               requeuePreSubmit('CAPTCHA incomplete before submission; safe to retry');
               return false;
             }
-            if (state==='timeout') {
-              // Only an unchanged, exact, enabled pre-final Next action in the
-              // same authorized foreground context can be retried. Never Submit.
+            if (state==='timeout'||state==='identity') return false;
+            if (state==='ready-again') {
+              // Observed restored readiness of the exact pre-final Next action.
+              // Never retry Submit or an unclassified timeout.
               const ready=()=>APPCTL.running&&identity(true)&&!!binding?.bound&&DOM.next()===next&&
-                actionable(next)&&DOM.signature()===pre&&!DOM.email()&&!DOM.submit()&&!DOM.errorText()&&!CAP.challengeVisible();
+                actionable(next)&&!DOM.email()&&!DOM.submit()&&!DOM.errorText()&&!CAP.challengeVisible();
               if (!ready()) return false;
               const row=QUEUE.find(currentSlug,item.id);
               if (row?.v154Retry===1) {
@@ -2325,8 +2349,11 @@
       }
       const recovering=state.held||state.explicit;
       const intended=state.rows.find(r=>r.state==='queued'||(state.active?.phase==='processing'&&r.id===state.active.id));
-      const binding=recovering&&(!state.active||state.active.id===intended?.id)?recoveryEntry(intended):null;
-      if ((recovering&&!binding)||DOM.errorText()||CAP.challengeVisible()) {
+      let binding=recovering&&(!state.active||state.active.id===intended?.id)?recoveryEntry(intended):null;
+      const welcome=recovering&&!binding&&intended&&(!state.active||state.active.id===intended.id)&&readyEntryPage()&&DOM.greeting();
+      const welcomeRoot=welcome?PAGE.root():null,welcomeForm=welcome?PAGE.form():null,welcomeURL=location.href;
+      const welcomeValid=()=>!!welcome&&readyEntryPage()&&PAGE.root()===welcomeRoot&&PAGE.form()===welcomeForm&&location.href===welcomeURL&&DOM.greeting()===welcome;
+      if ((recovering&&!binding&&!welcome)||DOM.errorText()||CAP.challengeVisible()) {
         UI.status(recovering?'Recovery requires fresh visible empty code entry — queue preserved':'Merchant not ready — queue preserved','pending'); return;
       }
       if (!navigator.locks||window.top!==window||location.protocol!=='https:'||document.visibilityState!=='visible') {
@@ -2337,13 +2364,30 @@
       try {
         await navigator.locks.request(SHARED_LOCK,{mode:'exclusive',ifAvailable:true},async lock=>{
           if (!lock||competingEngine()||APPCTL.stopRequested||!unchangedRecovery(currentSlug,state)||localStorage.getItem(keyFor(currentSlug,'lock'))!==null||
-              DOM.errorText()||CAP.challengeVisible()||PAGE.slug()!==currentSlug||(recovering&&!recoveryIdentity(binding))||!LOCK.acquire(currentSlug)) {
+              DOM.errorText()||CAP.challengeVisible()||PAGE.slug()!==currentSlug||(recovering&&!(binding?recoveryIdentity(binding):welcomeValid()))||!LOCK.acquire(currentSlug)) {
             UI.status('Execution ownership or merchant readiness unavailable — queue preserved','pending'); return;
           }
           acquired=true;
           try {
-            if (recovering&&!recoveryIdentity(binding)) return;
-            if (state.active?.phase==='processing') {
+            if (welcome) {
+              if (!welcomeValid()||!DOM.click(welcome,welcomeValid)) return;
+              const until=Date.now()+CFG.actionTimeoutMs;
+              while (APPCTL.running&&!APPCTL.stopRequested&&ownsLegacy(currentSlug)&&Date.now()<until) {
+                if (DOM.errorText()||CAP.challengeVisible()||!unchangedRecovery(currentSlug,state)) return;
+                binding=recoveryEntry(intended);
+                if (binding) break;
+                await sleep(CFG.pollMs);
+              }
+            }
+            if (recovering&&(!binding||!recoveryIdentity(binding)||!unchangedRecovery(currentSlug,state))) return;
+            // A reload cannot grant a second retry. Preserve the consumed budget
+            // and exclude the exact interrupted pre-submit item on explicit resume.
+            if (intended?.v154Retry===1) {
+              if (!explicit||!binding||!flagItem(intended,'exhausted',()=>recoveryIdentity(binding))) return;
+              binding=recoveryEntry(QUEUE.next(currentSlug));
+              if (!binding) return;
+            }
+            if (state.active?.phase==='processing'&&intended?.v154Retry!==1) {
               const row=state.rows.find(r=>r.id===state.active.id);
               if (!explicit||!checkedTransition(row,'processing','queued','processing',null,RESTRICTION_HOLD,null,()=>recoveryIdentity(binding))) {
                 UI.status('Pre-submit recovery uncertain — queue preserved','pending'); return;
