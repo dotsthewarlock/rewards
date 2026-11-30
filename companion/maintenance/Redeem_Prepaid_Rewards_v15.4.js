@@ -10,7 +10,7 @@
    *
    * VERSION
    * -------
-   * 15.3 — pending verification, pre-submit restriction hold and checked intent; derived from v15.2
+   * 15.4 — explicit unknown exclusion, checked item flags and one proven pre-final retry; derived from v15.3
    *
    * PURPOSE
    * -------
@@ -541,9 +541,9 @@
       const flags=rows.filter(flagged);
       // A failed active removal after the exclusion write is recoverable only
       // against the exact embedded original active bytes.
-      const partial=target&&flagged(target)&&target.v154Flag.active===raw.active&&activeRow===target&&
-        unresolved.length===1&&!invalid?target:null;
-      return {raw,rows,active,blocked:!!invalid||unresolved.length>0,target:eligible?target:null,
+      const partial=activeRow&&flagged(activeRow)&&activeRow.v154Flag.active===raw.active&&
+        !rows.some(r=>r!==activeRow&&(['pending','processing'].includes(r.state)||(!['complete','duplicate'].includes(r.state)&&r.submitted)))?activeRow:null;
+      return {raw,rows,active,blocked:!!partial||!!invalid||unresolved.length>0,target:eligible?target:null,
         partial,flags,held:rows.some(row=>['queued','processing'].includes(row.state)&&row.note===RESTRICTION_HOLD),
         explicit:processing.length>0||flags.length>0||rows.some(row=>row.state==='complete'&&row.note===RECOVERY_VERIFIED||row.state==='queued'&&row.v154Retry===1)};
     } catch (_) { return {blocked:true,target:null}; }
@@ -586,8 +586,9 @@
       if (!row||!guard()||!ownsLegacy(slug)||APPCTL.stopRequested||
           s.rows.some(r=>r!==row&&r.code===row.code&&r.state!=='duplicate')) return false;
       const partial=s.partial===row;
+      if (partial&&row.v154Flag.kind!==kind) return false;
       if (kind==='unknown'&&!partial&&(s.target!==row||row.state!=='pending')) return false;
-      if (kind!=='unknown') {
+      if (kind!=='unknown'&&!partial) {
         if (s.blocked||row.submitted) return false;
         if (kind==='exhausted') {
           if (row.v154Retry!==1||!['processing','queued'].includes(row.state)||
@@ -1361,7 +1362,7 @@
       btn.classList.toggle('running', APPCTL.running);
       const state=recoverySnapshot(currentSlug),idle=!APPCTL.waking&&!APPCTL.busy&&!APPCTL.verifying;
       const aside=$('#bsaside'),verify=$('#bsflagverify');
-      if (aside) aside.hidden=!(idle&&(state.partial||state.target?.state==='pending')&&!DOM.done());
+      if (aside) { aside.hidden=!(idle&&(state.partial||state.target?.state==='pending')&&!DOM.done()); aside.textContent=state.partial?'Finish checked flag':'Set aside unknown item'; }
       if (verify) verify.hidden=!(idle&&!state.blocked&&state.flags?.some(r=>r.v154Flag.kind==='unknown'));
 
       // While live processing is active, cache browsing is intentionally locked to
@@ -1725,7 +1726,8 @@
       if (!recoveryIdentity(binding,true)) return 'identity';
       if (CAP.challengeVisible()) return 'captcha';
       if (DOM.errorText()) return 'error';
-      if (DOM.email()||DOM.submit()||DOM.next()!==next) return 'change';
+      if (DOM.email()||DOM.submit()) return 'change';
+      if (DOM.next()!==next) return 'identity';
       if (!actionable(next)) unavailable=true;
       else if (unavailable) return 'ready-again';
       await sleep(CFG.pollMs);
@@ -1866,6 +1868,7 @@
       const slug=currentSlug,initial=recoverySnapshot(slug);
       let target=initial.target;
       const refuse=()=>UI.status('Pending outcome unresolved — preserve queue; check merchant confirmation, email or support. No retry.','pending');
+      if (fromFlag&&initial.blocked) return refuse();
       if (fromFlag&&!initial.blocked) {
         const scraped=DOM.done()?DOM.successGiftCard():null;
         const candidates=initial.flags.filter(r=>r.v154Flag.kind==='unknown'&&(scraped?.ok?scraped.card.sourceRedemptionCode===r.code:GIFTS.load(slug).some(g=>g.sourceRedemptionCode===r.code&&GIFTS.valid(g))));
@@ -1919,7 +1922,8 @@
       }
       if (!readyEntryPage()||!unchangedRecovery(slug,initial)) return;
       const root=PAGE.root(),form=PAGE.form(),step=DOM.activeStep(),url=location.href;
-      if (!confirm('Set aside item …'+target.code.slice(-4)+'? Outcome remains UNKNOWN. Its exact evidence is retained and it cannot be selected or reimported. No claim will be sent. Continue other items separately when ready.')) return;
+      const kind=initial.partial?target.v154Flag.kind:'unknown';
+      if (!confirm(initial.partial?'Finish recording the existing flag for item …'+target.code.slice(-4)+'? Exact evidence remains retained; no merchant action.':'Set aside item …'+target.code.slice(-4)+'? Outcome remains UNKNOWN. Its exact evidence is retained and it cannot be selected or reimported. No claim will be sent. Continue other items separately when ready.')) return;
       APPCTL.verifying=true;APPCTL.stopRequested=false;UI.play();
       let acquired=false;
       const valid=()=>!APPCTL.stopRequested&&readyEntryPage()&&PAGE.root()===root&&PAGE.form()===form&&DOM.activeStep()===step&&location.href===url;
@@ -1927,10 +1931,10 @@
         await navigator.locks.request(SHARED_LOCK,{mode:'exclusive',ifAvailable:true},async lock=>{
           if (!lock||!valid()||!unchangedRecovery(slug,initial)||localStorage.getItem(keyFor(slug,'lock'))!==null||!LOCK.acquire(slug)) return;
           acquired=true;
-          if (!valid()||!unchangedRecovery(slug,initial)||!flagItem(target,'unknown',valid)) {
+          if (!valid()||!unchangedRecovery(slug,initial)||!flagItem(target,kind,valid)) {
             UI.status('Set aside not fully verified — queue halted; preserve evidence','pending');return;
           }
-          UI.status('Unknown item set aside; evidence retained. Open fresh code entry if needed, then Start / Resume.','pending');
+          UI.status((kind==='unknown'?'Unknown item set aside':'Item flag verified')+'; evidence retained. Select Start / Resume on a ready entry page.','pending');
         });
       } catch (_) { UI.status('Set aside interrupted — evidence preserved','pending'); }
       finally { if (acquired) LOCK.release(slug);APPCTL.verifying=false;UI.play();UI.counts(); }
@@ -2075,6 +2079,7 @@
         }
 
         if (CAP.challengeVisible()) {
+          if (binding) { UI.status('Merchant challenge — queue preserved','pending'); return false; }
           if (!(await CAP.waitIfNeeded())) {
             requeuePreSubmit('CAPTCHA incomplete before submission; safe to retry');
             UI.status(`CAPTCHA incomplete before submission — …${cur.slice(-4)} requeued`, 'pending');
@@ -2154,6 +2159,7 @@
             }
             UI.status(`Clicked Next …${cur.slice(-4)}`, 'pending');
             const state=binding?await waitForBoundNext(next,binding):(await sleep(jitter()),await waitForActionChange(pre));
+            if (state==='captcha'&&binding) return false;
             if (state === 'captcha' && !(await CAP.waitIfNeeded())) {
               requeuePreSubmit('CAPTCHA incomplete before submission; safe to retry');
               return false;
@@ -2171,9 +2177,9 @@
                 UI.status('Pre-submit step stalled twice — flagged; waiting for fresh entry','pending');
                 return await waitForEligibleEntry();
               }
-              if (!consumeRetry(item,ready)) return false;
+              if (!consumeRetry(item,ready)||!ready()) return false;
               UI.status('One bounded pre-submit retry','pending');
-              // Budget consumed before the loop can send another Next action.
+              // Budget consumed and exact same control checked before another action.
             }
             continue;
           }
@@ -2305,6 +2311,7 @@
         // v8 fallback: if an editable barcode field exists without a visible Next,
         // keep the field/event state synchronized until the wizard renders controls.
         if (codeInput && editable(codeInput)) {
+          if (binding?.bound) return refuseIdentity();
           if (binding&&!binding.bound) {
             if (!identity(false)) return refuseIdentity();
             DOM.setValue(binding.serial,cur,{enter:true,before:()=>identity(false),guard:()=>{binding.bound=true;return identity(true);}});

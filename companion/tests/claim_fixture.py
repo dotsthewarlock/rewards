@@ -585,8 +585,8 @@ def _exercise_v154(playwright):
 window.merchantActions=0;window.nextActions=0;window.seen=[];window.mode='success';
 const serial=document.querySelector('.wizard-serial-number'),next=document.querySelector('#next'),email=document.querySelector('#workflow_data_email'),submit=document.querySelector('[name=commit]'),errors=document.querySelector('#target_errors');
 serial.addEventListener('input',()=>{{next.disabled=!/^\\d{{30}}$/.test(serial.value)}});
-next.addEventListener('click',()=>{{window.nextActions++;window.seen.push(serial.value);if(window.mode==='restriction'){{errors.innerHTML='<div class="form-error-inner">Too many requests</div>';return;}}if(window.mode==='invalid'&&serial.value==='{CODE}'){{errors.innerHTML='<div class="form-error-inner">Invalid barcode</div>';setTimeout(()=>{{errors.innerHTML='';serial.value='';next.disabled=true;}},1800);return;}}if(window.mode==='repeat'||(window.mode==='retry'&&window.nextActions===1)){{next.disabled=true;setTimeout(()=>next.disabled=false,350);return;}}next.hidden=true;serial.readOnly=true;email.hidden=false;submit.hidden=false;}});
-submit.addEventListener('click',()=>{{window.merchantActions++;errors.innerHTML='<div class="form-error-inner">Too many requests</div>';}});
+next.addEventListener('click',()=>{{window.nextActions++;window.seen.push(serial.value);if(window.mode==='timeout')return;if(window.mode==='restriction'){{errors.innerHTML='<div class="form-error-inner">Too many requests</div>';return;}}if(window.mode==='invalid'&&serial.value==='{CODE}'){{errors.innerHTML='<div class="form-error-inner">Invalid barcode</div>';setTimeout(()=>{{errors.innerHTML='';serial.value='';next.disabled=true;}},1800);return;}}if(window.mode==='repeat'||(window.mode==='retry'&&window.nextActions===1)){{next.disabled=true;setTimeout(()=>next.disabled=false,350);return;}}next.hidden=true;serial.readOnly=true;email.hidden=false;submit.hidden=false;}});
+submit.addEventListener('click',()=>{{window.merchantActions++;errors.innerHTML=window.mode==='post-invalid'?'<div class="form-error-inner">Invalid barcode</div>':'<div class="form-error-inner">Too many requests</div>';}});
 </script></body>"""
         welcome=entry+"?welcome=1"
         welcome_html=html.replace('<input class="wizard-serial-number"><button type="button" id="next" disabled>Next</button>','<input class="wizard-serial-number" hidden><button type="button" id="next" hidden disabled>Next</button><button type="button" id="greeting">Get My Bonus</button>')
@@ -594,7 +594,7 @@ submit.addEventListener('click',()=>{{window.merchantActions++;errors.innerHTML=
         def route_fixture(route):
             if route.request.url==entry: route.fulfill(status=200,content_type="text/html",body=html)
             elif route.request.url==welcome: route.fulfill(status=200,content_type="text/html",body=welcome_html)
-            elif route.request.url==URL: route.fulfill(status=200,content_type="text/html",body=legacy_capture_fixture())
+            elif route.request.url==URL: route.fulfill(status=200,content_type="text/html",body=legacy_capture_fixture(seed=False))
             else: route.abort()
         context.route("**/*",route_fixture)
         def seed(url=entry,pending=True,mode="success"):
@@ -641,6 +641,25 @@ submit.addEventListener('click',()=>{{window.merchantActions++;errors.innerHTML=
         idle()
         assert page.evaluate("window.seen")==[OTHER]
         assert json.loads(cache()["queue"])[0]==q[0]
+        # Later exact linked confirmation can reconcile a set-aside without
+        # selecting the flagged barcode or losing the original intent evidence.
+        page.goto(URL)
+        page.evaluate("([p,data])=>{for(const [k,v] of Object.entries(data)){if(v===null)localStorage.removeItem(p+k);else localStorage.setItem(p+k,v)}}",[prefix,saved])
+        load()
+        page.once("dialog",lambda d:d.accept())
+        page.locator("#bsflagverify").click()
+        idle()
+        assert_captured(page)
+        assert json.loads(cache()["queue"])[0]["v154Flag"]==q[0]["v154Flag"]
+        # Missing submission marker is still unknown, never inferred pre-submit.
+        seed(welcome)
+        page.evaluate("""p=>{const q=JSON.parse(localStorage.getItem(p+'queue'));delete q[0].submitted;localStorage.setItem(p+'queue',JSON.stringify(q));localStorage.removeItem(p+'active');}""",prefix)
+        original=cache()
+        load()
+        aside()
+        row=json.loads(cache()["queue"])[0]
+        assert row["v154Flag"]["kind"]=="unknown" and row["v154Flag"]["row"]==json.loads(original["queue"])[0]
+        assert row["v154Flag"]["active"] is None
         # Queue-write faults leave original pending bytes unchanged; active removal
         # fault retains exact evidence in flag plus original active, blocking run.
         for field in ("queue","active"):
@@ -722,6 +741,26 @@ submit.addEventListener('click',()=>{{window.merchantActions++;errors.innerHTML=
             load()
             assert cache()==before
             assert page.evaluate("window.nextActions+window.merchantActions")==0
+        # A bare pre-submit timeout is not evidence of restored readiness;
+        # post-final invalid text is never a definitive non-redemption result.
+        for mode in ("timeout","post-invalid"):
+            seed(entry,False,mode)
+            load()
+            page.wait_for_function("window.nextActions===1")
+            idle()
+            row=json.loads(cache()["queue"])[0]
+            assert "v154Retry" not in row and "v154Flag" not in row
+            assert row["state"]==("pending" if mode=="post-invalid" else "processing")
+            assert page.evaluate("window.merchantActions")==int(mode=="post-invalid")
+        # Failed retry-budget write must prevent the second Next action.
+        for mode in ("throw","ignore"):
+            seed(entry,False,"retry")
+            page.evaluate("""([p,mode])=>{const set=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k===p+'queue'&&JSON.parse(v).some(r=>r.v154Retry===1)){if(mode==='throw')throw Error('synthetic retry budget fault');return;}return set.call(this,k,v);}}""",[prefix,mode])
+            load()
+            page.wait_for_function("window.nextActions===1")
+            idle()
+            assert page.evaluate("window.nextActions===1&&window.merchantActions===0")
+            assert "v154Retry" not in json.loads(cache()["queue"])[0]
         print("v15.4: welcome unknown exclusion, exact evidence, continued other item, reimport, checked flags, competing/restriction, bounded pre-final retry/flag and restart PASS",flush=True)
     finally:
         browser.close()
