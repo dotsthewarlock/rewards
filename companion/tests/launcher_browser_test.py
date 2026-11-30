@@ -39,7 +39,12 @@ recovery_bytes=(project.parent/recovery["path"]).read_bytes()
 assert hashlib.sha256(recovery_bytes).hexdigest()==recovery["sha256"]
 assert hashlib.sha1(b"blob "+str(len(recovery_bytes)).encode()+b"\0"+recovery_bytes).hexdigest()=="6db6b3fa8aff53355362d9a3e206534ce6d7cc20"
 recovery_source=recovery_bytes.decode("utf-8")
-maintenance_successors=[(maintenance,maintenance_source,"maintenance",correction,correction_source,"correction"),(correction,correction_source,"correction",hotfix,hotfix_source,"hotfix"),(hotfix,hotfix_source,"hotfix",recovery,recovery_source,"recovery")]
+resume={"version":"15.5","path":"companion/launcher/releases/15.5/Redeem_Prepaid_Rewards_v15.5.js","sha256":"82f88832b0a8713b306cb824487bbf9a6eefb2a605cdf108fce0ae5714778722"}
+resume_bytes=(project.parent/resume["path"]).read_bytes()
+assert hashlib.sha256(resume_bytes).hexdigest()==resume["sha256"]
+assert hashlib.sha1(b"blob "+str(len(resume_bytes)).encode()+b"\0"+resume_bytes).hexdigest()=="084426b4c40d325aff7e9a512e3972443af8a12e"
+resume_source=resume_bytes.decode("utf-8")
+maintenance_successors=[(maintenance,maintenance_source,"maintenance",correction,correction_source,"correction"),(correction,correction_source,"correction",hotfix,hotfix_source,"hotfix"),(hotfix,hotfix_source,"hotfix",recovery,recovery_source,"recovery"),(recovery,recovery_source,"recovery",resume,resume_source,"resume")]
 fixed_sources=[stable_source,maintenance_source,*(case[4] for case in maintenance_successors)]
 manifest=dict(schema=1,stable=stable,dev=entry("dev"))
 # Verify production pins locally; do not execute either real reward script.

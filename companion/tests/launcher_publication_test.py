@@ -224,6 +224,8 @@ class PublicationTests(unittest.TestCase):
         self.assert_successor_pin_and_prior_rollback(m.HOTFIX,m.HOTFIX_BLOB,(m.MAINTENANCE,m.CORRECTION))
     def test_recovery_pin_and_prior_rollback(self):
         self.assert_successor_pin_and_prior_rollback(m.RECOVERY,m.RECOVERY_BLOB,(m.MAINTENANCE,m.CORRECTION,m.HOTFIX))
+    def test_resume_pin_and_prior_rollback(self):
+        self.assert_successor_pin_and_prior_rollback(m.RESUME,m.RESUME_BLOB,(m.MAINTENANCE,m.CORRECTION,m.HOTFIX,m.RECOVERY))
     def test_two_phase(self):
         data,run,art,_=fixture()
         old={"version":"0.6.0-dev-"+"b"*12,"path":"companion/launcher/releases/0.6.0-dev-"+"b"*12+".js","sha256":"0"*64}
@@ -291,10 +293,12 @@ class PublicationTests(unittest.TestCase):
                 staged3.write_bytes((Path(__file__).resolve().parents[2]/m.HOTFIX["path"]).read_bytes())
                 staged4=repo/m.RECOVERY["path"];staged4.parent.mkdir(parents=True,exist_ok=True)
                 staged4.write_bytes((Path(__file__).resolve().parents[2]/m.RECOVERY["path"]).read_bytes())
-                for pin in (m.MAINTENANCE,m.CORRECTION,m.HOTFIX,m.RECOVERY,m.STABLE):
+                staged5=repo/m.RESUME["path"];staged5.parent.mkdir(parents=True,exist_ok=True)
+                staged5.write_bytes((Path(__file__).resolve().parents[2]/m.RESUME["path"]).read_bytes())
+                for pin in (m.MAINTENANCE,m.CORRECTION,m.HOTFIX,m.RECOVERY,m.RESUME,m.STABLE):
                     before={**current,"stable":pin};target.write_bytes(m.json_bytes(before))
                     with patch.object(m,"hosted") as hosted:
                         m.activate(activate)
-                        for fixed in (m.MAINTENANCE,m.CORRECTION,m.HOTFIX,m.RECOVERY):hosted.assert_any_call(fixed["path"],fixed["sha256"])
+                        for fixed in (m.MAINTENANCE,m.CORRECTION,m.HOTFIX,m.RECOVERY,m.RESUME):hosted.assert_any_call(fixed["path"],fixed["sha256"])
                     self.assertEqual(m.load(target.read_bytes()),{**before,"dev":candidate})
 if __name__=="__main__":unittest.main()

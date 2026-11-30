@@ -26,6 +26,8 @@ HOTFIX = {"version":"15.3","path":"companion/launcher/releases/15.3/Redeem_Prepa
 HOTFIX_BLOB = "0afb34e55e5a2ad3139e517e7209b6f81f04c43f"
 RECOVERY = {"version":"15.4","path":"companion/launcher/releases/15.4/Redeem_Prepaid_Rewards_v15.4.js","sha256":"7d81e64f206d88ee6fdfa73628469110a1511027bdb4b1588d9b51a6d544af0f"}
 RECOVERY_BLOB = "6db6b3fa8aff53355362d9a3e206534ce6d7cc20"
+RESUME = {"version":"15.5","path":"companion/launcher/releases/15.5/Redeem_Prepaid_Rewards_v15.5.js","sha256":"82f88832b0a8713b306cb824487bbf9a6eefb2a605cdf108fce0ae5714778722"}
+RESUME_BLOB = "084426b4c40d325aff7e9a512e3972443af8a12e"
 LIMIT = 20 * 1024 * 1024
 EVIDENCE_LIMIT = 16 * 1024
 BASELINE = "0033e6f0366d4850ae13d83bea8fb934ac6d99e5"
@@ -164,21 +166,24 @@ def unpack(data, commit, outer, *, verify_historical=False):
 
 def manifest(repo):
     data=load((repo/(BASE+"channels.json")).read_bytes())
-    require(data.get("schema")==1 and data.get("stable") in (STABLE,MAINTENANCE,CORRECTION,HOTFIX,RECOVERY), "Stable pin or schema changed")
+    require(data.get("schema")==1 and data.get("stable") in (STABLE,MAINTENANCE,CORRECTION,HOTFIX,RECOVERY,RESUME), "Stable pin or schema changed")
     # An exact staged file is checked even before activation. Active maintenance
     # requires it; neither a missing file nor different bytes can become Stable.
     maintenance=repo/MAINTENANCE["path"]
     correction=repo/CORRECTION["path"]
     hotfix=repo/HOTFIX["path"]
     recovery=repo/RECOVERY["path"]
-    if maintenance.exists() or correction.exists() or hotfix.exists() or recovery.exists() or data["stable"] in (MAINTENANCE,CORRECTION,HOTFIX,RECOVERY):
+    resume=repo/RESUME["path"]
+    if maintenance.exists() or correction.exists() or hotfix.exists() or recovery.exists() or resume.exists() or data["stable"] in (MAINTENANCE,CORRECTION,HOTFIX,RECOVERY,RESUME):
         require(maintenance.is_file() and digest(maintenance.read_bytes())==MAINTENANCE["sha256"],"Maintenance source missing or changed")
-    if correction.exists() or hotfix.exists() or recovery.exists() or data["stable"] in (CORRECTION,HOTFIX,RECOVERY):
+    if correction.exists() or hotfix.exists() or recovery.exists() or resume.exists() or data["stable"] in (CORRECTION,HOTFIX,RECOVERY,RESUME):
         require(correction.is_file() and digest(correction.read_bytes())==CORRECTION["sha256"],"Correction source missing or changed")
-    if hotfix.exists() or recovery.exists() or data["stable"] in (HOTFIX,RECOVERY):
+    if hotfix.exists() or recovery.exists() or resume.exists() or data["stable"] in (HOTFIX,RECOVERY,RESUME):
         require(hotfix.is_file() and digest(hotfix.read_bytes())==HOTFIX["sha256"],"Hotfix source missing or changed")
-    if recovery.exists() or data["stable"]==RECOVERY:
+    if recovery.exists() or resume.exists() or data["stable"] in (RECOVERY,RESUME):
         require(recovery.is_file() and digest(recovery.read_bytes())==RECOVERY["sha256"],"Recovery source missing or changed")
+    if resume.exists() or data["stable"]==RESUME:
+        require(resume.is_file() and digest(resume.read_bytes())==RESUME["sha256"],"Resume source missing or changed")
     for path,expected in FROZEN.items():
         require(digest((repo/path).read_bytes())==expected, "Frozen artifact changed: "+path)
     verify_entry(data.get("dev",{}),"dev")
@@ -273,7 +278,7 @@ def activate(args):
             "Same-version publication must preserve exact source")
     for path,expected in FROZEN.items():hosted(path,expected)
     hosted(BASE+"channels.json",digest((repo/(BASE+"channels.json")).read_bytes()))
-    for pin in (MAINTENANCE,CORRECTION,HOTFIX,RECOVERY):
+    for pin in (MAINTENANCE,CORRECTION,HOTFIX,RECOVERY,RESUME):
         if (repo/pin["path"]).is_file():hosted(pin["path"],pin["sha256"])
     previous=current["dev"]
     hosted(previous["path"],previous["sha256"])
@@ -302,7 +307,7 @@ def verify(repo,wait):
     current=manifest(repo)
     paths=["index.html",BASE+"index.html",BASE+"bootstrap.txt",BASE+"loader.js",BASE+"channels.json",STABLE["path"],
            "redeem/Redeem_Prepaid_Rewards.js","redeem/Redeem_Prepaid_Rewards_loader.txt"]
-    for pin in (MAINTENANCE,CORRECTION,HOTFIX,RECOVERY):
+    for pin in (MAINTENANCE,CORRECTION,HOTFIX,RECOVERY,RESUME):
         if (repo/pin["path"]).is_file():paths.append(pin["path"])
     for name in ("dev","test"):
         c=current.get(name)
