@@ -529,4 +529,4 @@ with sync_playwright() as p:
     print("Homepage discoverability PASS",flush=True)
     browser.close()
 faulthandler.cancel_dump_traceback_later()
-print("64 synthetic scenario executions PASS",flush=True)
+print(f"{scenario_count} synthetic scenario executions PASS",flush=True)
