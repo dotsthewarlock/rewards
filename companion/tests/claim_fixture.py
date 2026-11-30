@@ -454,6 +454,31 @@ document.querySelector('button').addEventListener('click',()=>{{window.merchantA
                 wait_idle()
                 stopped()
                 assert json.loads(cache()["queue"])[1]["state"]=="queued"
+
+        # Clipboard import is opt-in, serialized before an ordinary wake and never on pending.
+        seed_wizard("post")
+        page.evaluate("""([p,code])=>{localStorage.removeItem(p+'queue');localStorage.setItem(p+'clipboard','1');Object.defineProperty(navigator,'clipboard',{value:{readText:async()=>{await new Promise(r=>setTimeout(r,30));return code}},configurable:true});}""",[prefix,CODE])
+        load()
+        page.wait_for_function("window.merchantActions===1")
+        wait_idle()
+        assert len(json.loads(cache()["queue"]))==1 and json.loads(cache()["queue"])[0]["code"]==CODE
+        pending=cache()
+        page.reload()
+        page.evaluate("""()=>Object.defineProperty(navigator,'clipboard',{value:{readText:async()=>{window.clipRead=true;return '000000000000000000000000000001'}},configurable:true})""")
+        load()
+        assert not page.evaluate("!!window.clipRead") and cache()==pending
+        stopped()
+        # Same-source but conflicting history hash is not authoritative.
+        setup()
+        load()
+        review()
+        page.evaluate("""p=>{let q=JSON.parse(localStorage.getItem(p+'queue')),h=JSON.parse(localStorage.getItem(p+'history'));q[0].state='pending';h[0].h='f'.repeat(64);localStorage.setItem(p+'queue',JSON.stringify(q));localStorage.setItem(p+'history',JSON.stringify(h));localStorage.setItem(p+'active',JSON.stringify({id:q[0].id,code:q[0].code,phase:'submitted',ts:1}));}""",prefix)
+        page.goto(entry)
+        load()
+        before=cache()
+        review()
+        assert cache()==before
+        stopped()
         print("v15.3 synthetic wizard: pre-submit restriction hold, explicit ready resume, post-submit 429, actual timeout, cancellation, destructive clear refusal, checked intent faults, Companion reader and restart PASS",flush=True)
         print("v15.3 pending recovery: explicit cancel/verified capture, restart/missing markers, reviewed/mismatch/duplicate/multiple pending, eight storage faults and both lock conflicts PASS",flush=True)
     finally:

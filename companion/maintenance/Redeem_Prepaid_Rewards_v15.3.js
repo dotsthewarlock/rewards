@@ -363,6 +363,12 @@
     save(slug, rows) {
       STORE.setJSON(slug, 'history', Array.isArray(rows) ? rows.slice(-CFG.historyMax) : []);
     },
+    fallback(code) {
+      let h=2166136261;
+      const s=String(code||'');
+      for (let i=0;i<s.length;i++) { h^=s.charCodeAt(i); h=Math.imul(h,16777619); }
+      return `fallback_${(h>>>0).toString(16)}_${s}`;
+    },
     async hash(code) {
       const s = String(code || '');
       try {
@@ -373,18 +379,14 @@
       } catch (_) {}
       // Fallback is not cryptographic; it exists only for duplicate matching on
       // browsers where SubtleCrypto is unavailable.
-      let h = 2166136261;
-      for (let i = 0; i < s.length; i++) {
-        h ^= s.charCodeAt(i);
-        h = Math.imul(h, 16777619);
-      }
-      return `fallback_${(h >>> 0).toString(16)}_${s}`;
+      return HIST.fallback(s);
     },
     async has(slug, code) {
       const rows = HIST.load(slug);
       if (rows.some(row => row && row.code === code)) return true;
       const h = await HIST.hash(code);
-      return rows.some(row => row && row.h === h);
+      const fallback=HIST.fallback(code);
+      return rows.some(row=>row&&(row.h===h||row.h===fallback));
     },
     async add(slug, code, meta = {}) {
       if (!extractBarcode(code)) return false;
@@ -504,6 +506,10 @@
       if (!Array.isArray(rows)||rows.length>CFG.queueMax||rows.some(row=>!row||typeof row.id!=='string'||!row.id||
           !/^\d{30}$/.test(row.code)||!['queued','processing','pending','complete','duplicate','error'].includes(row.state))||
           new Set(rows.map(row=>row.id)).size!==rows.length) throw Error('invalid queue');
+      for (const name of ['history','giftcards']) {
+        const list=raw[name]===null?[]:JSON.parse(raw[name]);
+        if (!Array.isArray(list)||list.length>CFG[name==='history'?'historyMax':'giftCardMax']||list.some(row=>!row||typeof row!=='object'||Array.isArray(row))) throw Error('invalid cache');
+      }
       const activeRow=active&&rows.find(row=>row.id===active.id&&row.code===active.code);
       if (active!==null&&(!active||typeof active!=='object'||Array.isArray(active)||
           Object.keys(active).some(k=>!['id','code','phase','ts'].includes(k))||
@@ -514,7 +520,7 @@
       const invalid=processing.length>1||(processing.length&&!active)||(active?.phase==='processing'&&activeRow.state!=='processing'&&activeRow.state!=='pending')||
         (processing.length&&active&&activeRow!==processing[0]);
       const target=!invalid&&unresolved.length===1?unresolved[0]:null;
-      const eligible=target&&['pending','complete'].includes(target.state)&&(!active||(active.phase==='submitted'&&activeRow===target))&&
+      const eligible=target&&['pending','complete'].includes(target.state)&&(!active||(active.phase==='submitted'&&activeRow===target&&(!target.submitted||target.submitted===active.ts)))&&
         rows.filter(row=>row.code===target.code&&row.state!=='duplicate').length===1&&processing.length===0;
       return {raw,rows,active,blocked:!!invalid||unresolved.length>0,target:eligible?target:null,
         held:rows.some(row=>['queued','processing'].includes(row.state)&&row.note===RESTRICTION_HOLD),
@@ -588,9 +594,9 @@
       const active = QUEUE.active(slug);
       return active && active.id ? QUEUE.find(slug, active.id) : null;
     },
-    async addCodes(slug, rawText) {
+    async addCodes(slug, rawText, clipboard=false) {
       const initial=recoverySnapshot(slug);
-      if (initial.blocked||initial.active||initial.held||APPCTL.busy||APPCTL.running||APPCTL.verifying) return {inserted:0,queued:0,duplicates:0};
+      if (initial.blocked||initial.active||initial.held||APPCTL.busy||APPCTL.running||APPCTL.verifying||(APPCTL.waking&&(!clipboard||APPCTL.stopRequested))) return {inserted:0,queued:0,duplicates:0};
       const sourceLines = String(rawText || '').split(/\r?\n/);
       const candidates = [];
       for (const line of sourceLines) {
@@ -625,52 +631,9 @@
         else queued++;
       }
 
-      if (!unchangedRecovery(slug,initial)||APPCTL.busy||APPCTL.running||APPCTL.verifying) return {inserted:0,queued:0,duplicates:0};
+      if (!unchangedRecovery(slug,initial)||APPCTL.busy||APPCTL.running||APPCTL.verifying||(APPCTL.waking&&(!clipboard||APPCTL.stopRequested))) return {inserted:0,queued:0,duplicates:0};
       QUEUE.save(slug, rows);
       return { inserted, queued, duplicates };
-    },
-    async markHistoryDuplicates(slug) {
-      const rows = QUEUE.load(slug);
-      let changed = false;
-      for (const row of rows) {
-        if (row && row.state === 'queued' && await HIST.has(slug, row.code)) {
-          row.state = 'duplicate';
-          row.note = 'Already in redemption history';
-          row.updated = Date.now();
-          changed = true;
-        }
-      }
-      if (changed) QUEUE.save(slug, rows);
-    },
-    recover(slug) {
-      /*
-       * Preserve pending as unresolved even when a historical row lacks a
-       * submitted timestamp or active record: missing evidence does not prove
-       * non-submission. Ordinary pre-submit processing recovery remains unchanged.
-       */
-      const active = QUEUE.active(slug);
-      const rows = QUEUE.load(slug);
-      let changed = false;
-      let keepActive = active?.phase === 'submitted' || !!active?.schema;
-
-      for (const row of rows) {
-        if (!row) continue;
-        const submittedEvidence = !!row.submitted || !!(active && active.id === row.id && active.phase === 'submitted');
-
-        if (row.state === 'processing') {
-          row.state = submittedEvidence ? 'pending' : 'queued';
-          row.note = submittedEvidence ? 'Previous submitted state was not verified' : 'Recovered before submission';
-          row.updated = Date.now();
-          changed = true;
-        }
-
-        if (row.state === 'pending' && submittedEvidence && active && active.id === row.id && active.phase === 'submitted') {
-          keepActive = true;
-        }
-      }
-
-      if (changed) QUEUE.save(slug, rows);
-      if (active && !keepActive) QUEUE.setActive(slug, null);
     },
     clear(slug) {
       STORE.remove(slug, 'queue');
@@ -1159,7 +1122,10 @@
       $('#bsadd').addEventListener('click', async () => {
         UI.ensureCurrentView('queue action');
         const result = await QUEUE.addCodes(currentSlug, $('#bsinput').value);
-        $('#bsinput').value = '';
+        if (result.inserted) $('#bsinput').value = '';
+        else if (recoverySnapshot(currentSlug).blocked||recoverySnapshot(currentSlug).held||APPCTL.busy||APPCTL.waking) {
+          UI.status('Import held — queue evidence and draft preserved','pending'); return;
+        }
         UI.status(`Added ${result.queued} queued${result.duplicates ? ` • ${result.duplicates} duplicate` : ''}`, result.duplicates ? 'pending' : 'ok');
         UI.counts();
       });
@@ -1186,7 +1152,7 @@
       $('#bsplay').addEventListener('click', e => {
         UI.ensureCurrentView('redemption action');
         if (APPCTL.verifying) APPCTL.stopRequested=true;
-        else if (APPCTL.busy||APPCTL.running) APPCTL.stop(false);
+        else if (APPCTL.waking||APPCTL.busy||APPCTL.running) APPCTL.stop(false);
         else if (e.isTrusted&&recoverySnapshot(currentSlug).blocked) APPCTL.verifyPending();
         else if (e.isTrusted) APPCTL.run(true);
       });
@@ -1307,7 +1273,7 @@
     play() {
       const btn = $('#bsplay');
       if (!btn) return;
-      btn.textContent = APPCTL.verifying ? 'Cancel verification' : APPCTL.busy ? (APPCTL.stopRequested?'Stopping…':'Ⅱ Pause / Stop') : recoverySnapshot(currentSlug).blocked ? 'Verify pending' : '▶ Start / Resume';
+      btn.textContent = APPCTL.verifying ? 'Cancel verification' : (APPCTL.busy||APPCTL.waking) ? (APPCTL.stopRequested?'Stopping…':'Ⅱ Pause / Stop') : recoverySnapshot(currentSlug).blocked ? 'Verify pending' : '▶ Start / Resume';
       btn.classList.toggle('running', APPCTL.running);
 
       // While live processing is active, cache browsing is intentionally locked to
@@ -1315,8 +1281,8 @@
       // well as in storage logic and prevents confusing mid-run cache switching.
       const select = $('#bsslugselect');
       const clearCache = $('#bsclearcache');
-      if (select) select.disabled = APPCTL.busy||APPCTL.verifying;
-      if (clearCache) clearCache.disabled = APPCTL.busy||APPCTL.verifying;
+      if (select) select.disabled = APPCTL.waking||APPCTL.busy||APPCTL.verifying;
+      if (clearCache) clearCache.disabled = APPCTL.waking||APPCTL.busy||APPCTL.verifying;
     },
 
     status(message, kind = '') {
@@ -1594,7 +1560,7 @@
       const slug = panel.dataset.slug;
       if (!PAGE.slugOK(slug)) return UI.closeClear();
       const state=recoverySnapshot(slug);
-      if (state.blocked||state.active||state.held||state.rows?.some(row=>row.state==='processing')||STORE.getText(slug,'lock')||APPCTL.busy||APPCTL.verifying||APPCTL.running) {
+      if (state.blocked||state.active||state.held||state.rows?.some(row=>row.state==='processing')||STORE.getText(slug,'lock')||APPCTL.waking||APPCTL.busy||APPCTL.verifying||APPCTL.running) {
         UI.closeClear();
         UI.status('Clear blocked: preserve unresolved transaction evidence','pending');
         return;
@@ -1633,9 +1599,9 @@
       if (!navigator.clipboard || typeof navigator.clipboard.readText !== 'function') return;
       try {
         const text = await navigator.clipboard.readText();
-        if (!extractBarcode(text)) return;
+        if (APPCTL.stopRequested||PAGE.slug()!==currentSlug||!extractBarcode(text)) return;
         UI.ensureCurrentView();
-        const result = await QUEUE.addCodes(currentSlug, text);
+        const result = await QUEUE.addCodes(currentSlug, text,true);
         if (result.queued || result.duplicates) UI.status(`Clipboard: ${result.queued} queued${result.duplicates ? ` • ${result.duplicates} duplicate` : ''}`, result.duplicates ? 'pending' : 'ok');
       } catch (_) {
         // Clipboard permission failures are expected on some browser/page states.
@@ -1705,9 +1671,7 @@
             (row.key&&row.key!==k)||upper(row.cardMerchant)!==upper(card.cardMerchant)||row.valueRecent!==card.valueRecent)||
           sameSource.some(row=>GIFTS.dedupeKey(row)!==k)) return fail('Reward linkage conflict');
       const hash=await HIST.hash(code);
-      let fallbackHash=2166136261;
-      for (const ch of code) { fallbackHash^=ch.charCodeAt(0); fallbackHash=Math.imul(fallbackHash,16777619); }
-      const fallback='fallback_'+(fallbackHash>>>0).toString(16)+'_'+code;
+      const fallback=HIST.fallback(code);
       const matched=history.filter(row=>row.code===code||row.h===hash||row.h===fallback);
       if (matched.length>1||matched.some(row=>row.giftKey!==k||(row.code&&row.code!==code)||(row.h&&row.h!==hash&&row.h!==fallback))||
           history.some(row=>row.giftKey===k&&!matched.includes(row))) return fail('History linkage conflict');
@@ -1741,10 +1705,11 @@
     stopRequested: false,
     verifying: false,
     busy: false,
+    waking: false,
 
     // Explicit capture-only verification; never navigates or starts a queue.
     async verifyPending() {
-      if (APPCTL.busy||APPCTL.running||APPCTL.verifying) return;
+      if (APPCTL.waking||APPCTL.busy||APPCTL.running||APPCTL.verifying) return;
       const slug=currentSlug,initial=recoverySnapshot(slug),target=initial.target;
       const refuse=()=>UI.status('Pending outcome unresolved — preserve queue; check merchant confirmation, email or support. No retry.','pending');
       if (!target||window.top!==window||location.protocol!=='https:'||document.visibilityState!=='visible'||!navigator.locks) return refuse();
@@ -1762,7 +1727,7 @@
         await navigator.locks.request(SHARED_LOCK,{mode:'exclusive',ifAvailable:true},async lock=>{
           if (!lock||localStorage.getItem(keyFor(slug,'lock'))!==null||!unchangedRecovery(slug,initial)) return refuse();
           const valid=()=>{
-            if (APPCTL.stopRequested||document.visibilityState!=='visible'||location.href!==url||PAGE.slug()!==slug) return false;
+            if (APPCTL.stopRequested||CAP.challengeVisible()||document.visibilityState!=='visible'||location.href!==url||PAGE.slug()!==slug) return false;
             if (visibleSuccess) {
               const now=DOM.successGiftCard();
               return PAGE.successRoot()===root&&now.ok&&JSON.stringify(now.card)===fingerprint;
@@ -1783,10 +1748,10 @@
       }
     },
 
-    invoke() {
+    async invoke() {
       UI.mount();
       if (APPCTL.verifying) { APPCTL.stopRequested=true; return; }
-      if (APPCTL.busy||APPCTL.running) {
+      if (APPCTL.waking||APPCTL.busy||APPCTL.running) {
         // Bookmarklet reinvocation is a normal pause, matching the UI Start/Pause
         // control. Auto-Redeem is a persistent preference and must not be changed.
         APPCTL.stop(false);
@@ -1798,7 +1763,12 @@
       // pre-submit state first, import an eligible clipboard code, then let run()
       // perform success reconciliation/pending safety before resuming the wizard.
       const state=recoverySnapshot(currentSlug);
-      if (!state.blocked&&!state.held&&!state.explicit) CLIP.importOnce();
+      if (!state.blocked&&!state.held&&!state.explicit&&SETTINGS.clipboard(currentSlug)) {
+        APPCTL.waking=true; APPCTL.stopRequested=false; UI.play();
+        try { await CLIP.importOnce(); }
+        finally { APPCTL.waking=false; UI.play(); }
+        if (APPCTL.stopRequested) return;
+      }
       APPCTL.run();
     },
 
@@ -2127,7 +2097,7 @@
     },
 
     async run(explicit=false) {
-      if (APPCTL.busy||APPCTL.running||APPCTL.verifying) return;
+      if (APPCTL.waking||APPCTL.busy||APPCTL.running||APPCTL.verifying) return;
       UI.ensureCurrentView();
       const state=recoverySnapshot(currentSlug);
       if (state.blocked) {
