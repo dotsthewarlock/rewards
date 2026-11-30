@@ -218,3 +218,12 @@ test('post-clear changed context reports uncertainty without re-enabling capture
  assert.equal(read(s,'active'),null);assert.equal(read(s,'queue')[0].state,'complete');
  assert.equal((await captureLegacy(s)).ok,false);
 });
+
+test('legacy active clear that succeeds before throwing verifies durable linked state read-only but reports uncertainty',async()=>{
+ const s=legacyStore(),remove=s.removeItem.bind(s);let clears=0;
+ s.removeItem=k=>{remove(k);if(k===key('active')){clears++;throw Error('interrupted clear');}};
+ assert.deepEqual(await captureLegacy(s),{ok:false,reason:'capture-unknown',durableComplete:true});
+ assert.equal(read(s,'active'),null);assert.equal(read(s,'queue')[0].state,'complete');
+ assert.equal(read(s,'history').length,1);assert.equal(read(s,'giftcards').length,1);
+ assert.equal((await captureLegacy(s)).ok,false);assert.equal(clears,1);
+});

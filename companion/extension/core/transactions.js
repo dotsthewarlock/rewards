@@ -97,7 +97,7 @@
     return {queueId:a.id,code:a.code};
   }
   function legacySnapshot(storage,slug){
-    try{const {raw,queue}=cache(storage,slug),intent=legacyIntent(raw,queue);return intent?{raw,intent}:null;}
+    try{const {raw,queue}=cache(storage,slug),intent=legacyIntent(raw,queue);return intent?Object.freeze({raw:Object.freeze(raw),intent:Object.freeze(intent)}):null;}
     catch{return null;}
   }
   const validLegacyCard=(card,r)=>!!card&&card.sourceRedemptionCode===r.code&&bounded(card.cardMerchant)&&money(card.valueRecent)&&
@@ -126,7 +126,7 @@
     const t=Object.freeze({origin:target.origin,campaign:target.campaign,documentToken:target.documentToken,attemptId});
     const observed=Object.freeze({cardMerchant:card?.cardMerchant,valueRecent:card?.valueRecent,gcNumber:card?.gcNumber,gcPin:card?.gcPin,sourceRedemptionCode:card?.sourceRedemptionCode});
     return owned(locks,async()=>{
-      let attempted=false;
+      let attempted=false,finalExpected=null;
       try{
         if(contextValid(t)!==true)return fail('context-changed');
         const {raw,queue,history,gifts}=cache(storage,t.campaign);
@@ -173,10 +173,23 @@
         if(!sameGift.length)write('giftcards',[...gifts,{key:k,cardMerchant:norm(observed.cardMerchant),valueRecent:observed.valueRecent,gcNumber:norm(observed.gcNumber),gcPin:norm(observed.gcPin),sourceRedemptionCode:r.code,slug:r.campaign,ts}]);
         if(!matchedHistory.length)write('history',[...history,{h:hash,code:r.code,last4:r.code.slice(-4),ts,giftKey:k}]);
         if(matches[0].state!=='complete')write('queue',queue.map(row=>row.id===r.queueId?{...row,state:'complete',note:'Verified reward captured',updated:ts}:row));
+        finalExpected={...raw,active:null};
         write('active',null);
-        if(contextValid(t,true)!==true||!L.unchanged(storage,t.campaign,raw))return fail('capture-unknown');
+        const persisted=L.unchanged(storage,t.campaign,finalExpected);
+        if(!persisted||contextValid(t,true)!==true)return fail('capture-unknown');
         return {ok:true,status:'complete'};
-      }catch{return fail(attempted?'capture-unknown':'unreadable-cache');}
+      }catch{
+        // A clear may have succeeded before an exception. Read only; never
+        // recreate intent or repeat a mutation. The interrupted result remains
+        // uncertain even when the complete linked cache is verified.
+        if(legacy&&finalExpected){
+          try{
+            if(L.unchanged(storage,t.campaign,finalExpected)&&contextValid(t,true)===true)
+              return {ok:false,reason:'capture-unknown',durableComplete:true};
+          }catch{}
+        }
+        return fail(attempted?'capture-unknown':'unreadable-cache');
+      }
     });
   }
   globalThis.RewardsTransactions=Object.freeze({validReview,exactReview,startAttempt,reconcileSuccess,reconcileLegacy,legacySnapshot,pendingSelection});

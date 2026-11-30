@@ -570,6 +570,9 @@ with TemporaryDirectory() as profile, sync_playwright() as p:
             assert not confirm_legacy(t,token)["ok"] and queue_snapshot(page)==before
             page.locator(".codes-container .text").first.evaluate("el=>el.textContent='PIN: 0000'")
             token=prepare(t)
+            page.locator(".confirmation-block").evaluate("el=>el.replaceWith(el.cloneNode(true))")
+            assert not confirm_legacy(t,token)["ok"] and queue_snapshot(page)==before
+            token=prepare(t)
             hold_lock(page)
             assert not confirm_legacy(t,token)["ok"] and queue_snapshot(page)==before
             page.evaluate("window.releaseQueueLock()")

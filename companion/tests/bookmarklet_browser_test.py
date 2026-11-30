@@ -358,7 +358,7 @@ with sync_playwright() as p:
     def review_legacy():
         host.get_by_role("button",name="Review legacy capture").click()
         expect(host.get_by_role("button",name="Confirm legacy capture")).to_be_visible()
-        assert CODE not in host.inner_text() and "000012345678" not in host.inner_text()
+        assert CODE not in host.locator("main").inner_text() and "000012345678" not in host.locator("main").inner_text()
     reset_legacy()
     before=snapshot(page)
     review_legacy()

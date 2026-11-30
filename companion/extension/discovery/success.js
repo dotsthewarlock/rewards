@@ -146,6 +146,7 @@
       if(!selection)return fail('reconciliation-blocked');
       const observed=readSuccess(doc,selection.intent.code);
       if(!observed.ok)return fail('reconciliation-blocked');
+      const confirmation=[...id.root.querySelectorAll('.confirmation-block')].filter(D.visible)[0];
       const fingerprint=JSON.stringify(observed.card),token=crypto.randomUUID(),expires=Date.now()+60000;
       let consumed=false,invalid=false;
       const invalidate=()=>{invalid=true;};
@@ -153,6 +154,7 @@
         if(invalid||Date.now()>=expires||!contextValid()||doc.location.href!==url)return false;
         const now=D.identity(doc);
         if(now?.status!=='recognized'||now.stage!=='success'||now.root!==id.root||now.origin!==target.origin||now.campaign!==target.campaign)return false;
+        if([...now.root.querySelectorAll('.confirmation-block')].filter(D.visible)[0]!==confirmation)return false;
         const fresh=readSuccess(doc,selection.intent.code);
         return fresh.ok&&JSON.stringify(fresh.card)===fingerprint;
       };

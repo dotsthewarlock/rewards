@@ -217,7 +217,7 @@ root.addEventListener('click',async e=>{
    editing=false;if(!alive())return;
    await refresh();if(!alive())return;
    $('workspace').focus({preventScroll:true});
-   $('announcement').textContent=result?.ok&&result.status==='complete'?'Matching legacy reward captured. No further claim started.':'Capture not confirmed. Inspect retained records and confirmation; do not retry the claim.';
+   $('announcement').textContent=result?.ok&&result.status==='complete'?'Matching legacy reward captured. No further claim started.':result?.durableComplete===true?'Linked saved records verified, but capture was interrupted. Inspect the confirmation and retained records; do not retry the claim.':'Capture not confirmed. Inspect retained records and confirmation; do not retry the claim.';
    return;
  }
  if(target.dataset.action==='reconcileSuccess'){
