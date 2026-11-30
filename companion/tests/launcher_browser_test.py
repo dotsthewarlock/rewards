@@ -29,7 +29,12 @@ assert hashlib.sha256(correction_bytes).hexdigest()==correction["sha256"]
 assert hashlib.sha1(b"blob "+str(len(correction_bytes)).encode()+b"\0"+correction_bytes).hexdigest()=="31ec102fa43b427ba332338671b7a17de12c83ed"
 correction_source=correction_bytes.decode("utf-8")
 # Explicit fixed-pin cases; append only an independently accepted immutable release.
-maintenance_successors=[(maintenance,maintenance_source,"maintenance",correction,correction_source,"correction")]
+hotfix={"version":"15.3","path":"companion/launcher/releases/15.3/Redeem_Prepaid_Rewards_v15.3.js","sha256":"3c181ce33f8eb486f109833f79816df0cce154a7131e660a7c13c87cb583a97f"}
+hotfix_bytes=(project.parent/hotfix["path"]).read_bytes()
+assert hashlib.sha256(hotfix_bytes).hexdigest()==hotfix["sha256"]
+assert hashlib.sha1(b"blob "+str(len(hotfix_bytes)).encode()+b"\0"+hotfix_bytes).hexdigest()=="0afb34e55e5a2ad3139e517e7209b6f81f04c43f"
+hotfix_source=hotfix_bytes.decode("utf-8")
+maintenance_successors=[(maintenance,maintenance_source,"maintenance",correction,correction_source,"correction"),(correction,correction_source,"correction",hotfix,hotfix_source,"hotfix")]
 fixed_sources=[stable_source,maintenance_source,*(case[4] for case in maintenance_successors)]
 manifest=dict(schema=1,stable=stable,dev=entry("dev"))
 # Verify production pins locally; do not execute either real reward script.

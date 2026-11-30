@@ -22,6 +22,8 @@ MAINTENANCE = {"version":"15.1","path":"companion/launcher/releases/15.1/Redeem_
 MAINTENANCE_BLOB = "6a317f92e182df7e9fbd183ef13bb0cc04362294"
 CORRECTION = {"version":"15.2","path":"companion/launcher/releases/15.2/Redeem_Prepaid_Rewards_v15.2.js","sha256":"e50fe1b7e1a7d41f6954af47c5126fdb2b5900c23546af4999586e5975a396c4"}
 CORRECTION_BLOB = "31ec102fa43b427ba332338671b7a17de12c83ed"
+HOTFIX = {"version":"15.3","path":"companion/launcher/releases/15.3/Redeem_Prepaid_Rewards_v15.3.js","sha256":"3c181ce33f8eb486f109833f79816df0cce154a7131e660a7c13c87cb583a97f"}
+HOTFIX_BLOB = "0afb34e55e5a2ad3139e517e7209b6f81f04c43f"
 LIMIT = 20 * 1024 * 1024
 EVIDENCE_LIMIT = 16 * 1024
 BASELINE = "0033e6f0366d4850ae13d83bea8fb934ac6d99e5"
@@ -160,15 +162,18 @@ def unpack(data, commit, outer, *, verify_historical=False):
 
 def manifest(repo):
     data=load((repo/(BASE+"channels.json")).read_bytes())
-    require(data.get("schema")==1 and data.get("stable") in (STABLE,MAINTENANCE,CORRECTION), "Stable pin or schema changed")
+    require(data.get("schema")==1 and data.get("stable") in (STABLE,MAINTENANCE,CORRECTION,HOTFIX), "Stable pin or schema changed")
     # An exact staged file is checked even before activation. Active maintenance
     # requires it; neither a missing file nor different bytes can become Stable.
     maintenance=repo/MAINTENANCE["path"]
     correction=repo/CORRECTION["path"]
-    if maintenance.exists() or correction.exists() or data["stable"] in (MAINTENANCE,CORRECTION):
+    hotfix=repo/HOTFIX["path"]
+    if maintenance.exists() or correction.exists() or hotfix.exists() or data["stable"] in (MAINTENANCE,CORRECTION,HOTFIX):
         require(maintenance.is_file() and digest(maintenance.read_bytes())==MAINTENANCE["sha256"],"Maintenance source missing or changed")
-    if correction.exists() or data["stable"]==CORRECTION:
+    if correction.exists() or hotfix.exists() or data["stable"] in (CORRECTION,HOTFIX):
         require(correction.is_file() and digest(correction.read_bytes())==CORRECTION["sha256"],"Correction source missing or changed")
+    if hotfix.exists() or data["stable"]==HOTFIX:
+        require(hotfix.is_file() and digest(hotfix.read_bytes())==HOTFIX["sha256"],"Hotfix source missing or changed")
     for path,expected in FROZEN.items():
         require(digest((repo/path).read_bytes())==expected, "Frozen artifact changed: "+path)
     verify_entry(data.get("dev",{}),"dev")
@@ -263,7 +268,7 @@ def activate(args):
             "Same-version publication must preserve exact source")
     for path,expected in FROZEN.items():hosted(path,expected)
     hosted(BASE+"channels.json",digest((repo/(BASE+"channels.json")).read_bytes()))
-    for pin in (MAINTENANCE,CORRECTION):
+    for pin in (MAINTENANCE,CORRECTION,HOTFIX):
         if (repo/pin["path"]).is_file():hosted(pin["path"],pin["sha256"])
     previous=current["dev"]
     hosted(previous["path"],previous["sha256"])
@@ -292,7 +297,7 @@ def verify(repo,wait):
     current=manifest(repo)
     paths=["index.html",BASE+"index.html",BASE+"bootstrap.txt",BASE+"loader.js",BASE+"channels.json",STABLE["path"],
            "redeem/Redeem_Prepaid_Rewards.js","redeem/Redeem_Prepaid_Rewards_loader.txt"]
-    for pin in (MAINTENANCE,CORRECTION):
+    for pin in (MAINTENANCE,CORRECTION,HOTFIX):
         if (repo/pin["path"]).is_file():paths.append(pin["path"])
     for name in ("dev","test"):
         c=current.get(name)
