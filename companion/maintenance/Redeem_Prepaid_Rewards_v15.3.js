@@ -1652,9 +1652,9 @@
   function recoveryEntry(item) {
     if (!item||competingEngine()||DOM.done()||DOM.errorText()||CAP.challengeVisible()||document.visibilityState!=='visible') return null;
     const root=PAGE.root(),form=PAGE.form(),serial=PAGE.serial(),step=DOM.activeStep();
-    if (!root||!form||!serial||!step||!form.contains(step)||!step.contains(serial)||
-        $('.bcr-redemption').length!==1||$('form#new_workflow_data',root).length!==1||
-        $('.wizard-serial-number',form).length!==1||$('.step_active',form).length!==1||
+    if (!root||!form||!serial||!step||!successVisible(step)||!form.contains(step)||!step.contains(serial)||
+        $$('.bcr-redemption').length!==1||$$('form#new_workflow_data',root).length!==1||
+        $$('.wizard-serial-number',form).length!==1||$$('.step_active',form).length!==1||
         !(serial instanceof HTMLInputElement)||!successVisible(serial)||!editable(serial)||serial.value!==''||
         DOM.email()||DOM.submit()||DOM.greeting()||DOM.codeInput()!==serial) return null;
     return {root,form,serial,url:location.href,id:item.id,code:item.code,bound:false};
@@ -1663,11 +1663,12 @@
   function recoveryIdentity(binding,exact=false) {
     if (!binding) return true;
     const {root,form,serial,url,code}=binding;
+    const step=DOM.activeStep();
     if (competingEngine()||APPCTL.stopRequested||document.visibilityState!=='visible'||location.href!==url||
         PAGE.slug()!==currentSlug||PAGE.root()!==root||PAGE.form()!==form||PAGE.serial()!==serial||
-        $('.bcr-redemption').length!==1||$('form#new_workflow_data',root).length!==1||
-        $('.wizard-serial-number',form).length!==1||$('.step_active',form).length!==1||
-        !successVisible(serial)||!form.contains(serial)||DOM.done()) return false;
+        $$('.bcr-redemption').length!==1||$$('form#new_workflow_data',root).length!==1||
+        $$('.wizard-serial-number',form).length!==1||$$('.step_active',form).length!==1||
+        !step||!form.contains(step)||!successVisible(step)||!successVisible(serial)||!form.contains(serial)||DOM.done()) return false;
     if (binding.bound||exact) return binding.bound&&serial.value===code;
     return serial.value===''&&editable(serial)&&DOM.codeInput()===serial&&DOM.activeStep()?.contains(serial)&&!DOM.email()&&!DOM.submit()&&!DOM.greeting();
   }
@@ -1928,7 +1929,7 @@
           if (row && row.state === 'pending') {
             UI.status(`Page error after submission …${cur.slice(-4)} — verify outcome before continuing`, 'pending');
           } else if (rateRestriction(pageError)) {
-            const held=checkedTransition(item,'processing','queued','processing',null,RESTRICTION_HOLD,null);
+            const held=checkedTransition(item,'processing','queued','processing',null,RESTRICTION_HOLD,null,()=>identity(false));
             UI.status(held?'Merchant restriction — queue preserved; wait for readiness, then explicitly resume.':'Pre-submit hold uncertain — queue halted','pending');
           } else {
             checkedTransition(item,'processing','error','processing',null,'Merchant page error before final submission',null);
@@ -2064,7 +2065,7 @@
           // Recheck errors that appeared during the final pre-submit delay.
           const beforeSubmitError=DOM.errorText();
           if (beforeSubmitError) {
-            if (rateRestriction(beforeSubmitError)) checkedTransition(item,'processing','queued','processing',null,RESTRICTION_HOLD,null);
+            if (rateRestriction(beforeSubmitError)) checkedTransition(item,'processing','queued','processing',null,RESTRICTION_HOLD,null,()=>identity(true));
             UI.status('Merchant error before submission — stopped without final click','pending');
             return false;
           }
@@ -2187,7 +2188,7 @@
             if (recovering&&!recoveryIdentity(binding)) return;
             if (state.active?.phase==='processing') {
               const row=state.rows.find(r=>r.id===state.active.id);
-              if (!explicit||!checkedTransition(row,'processing','queued','processing',null,RESTRICTION_HOLD,null)) {
+              if (!explicit||!checkedTransition(row,'processing','queued','processing',null,RESTRICTION_HOLD,null,()=>recoveryIdentity(binding))) {
                 UI.status('Pre-submit recovery uncertain — queue preserved','pending'); return;
               }
             }

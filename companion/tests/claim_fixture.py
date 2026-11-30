@@ -442,6 +442,28 @@ submit.addEventListener('click',()=>{{window.merchantActions++;document.querySel
             page.locator("#bsplay").click()
             wait_idle()
             assert cache()==after and page.evaluate("window.events")==0,mode
+        # A recovered processing row also requires the fresh boundary before requeue.
+        for mode in ("processing","verified"):
+            page.goto(wizard)
+            page.evaluate("""([p,data,mode])=>{for(const [k,v] of Object.entries(data)){if(v===null)localStorage.removeItem(p+k);else localStorage.setItem(p+k,v)}const q=JSON.parse(data.queue);if(mode==='processing'){q[0].state='processing';q[0].note='';localStorage.setItem(p+'active',JSON.stringify({id:q[0].id,code:q[0].code,phase:'processing',ts:1}));}else{q[0].state='complete';q[0].note='Exact pending reward verified; explicit resume required';}localStorage.setItem(p+'queue',JSON.stringify(q));}""",[prefix,after,mode])
+            before=cache()
+            load()
+            page.locator("#bsplay").click()
+            wait_idle()
+            assert cache()==before,mode
+            stopped()
+        # A competing host that arrives while the opt-in clipboard read is pending
+        # prevents the import and any subsequent execution.
+        page.goto(wizard)
+        page.evaluate("""p=>{localStorage.clear();localStorage.setItem(p+'clipboard','1');Object.defineProperty(navigator,'clipboard',{value:{readText:async()=>{await new Promise(r=>setTimeout(r,20));const h=document.createElement('div');h.id='rewards-companion-dev';document.body.append(h);return '012345678901234567890123456789';}},configurable:true});}""",prefix)
+        before=cache()
+        load()
+        page.wait_for_selector("#rewards-companion-dev",state="attached")
+        page.wait_for_function("document.querySelector('#bsplay').textContent!=='Ⅱ Pause / Stop'")
+        assert cache()==before
+        stopped()
+        # Restore the original held queue and preference for the remaining cases.
+        page.evaluate("p=>{localStorage.removeItem(p+'clipboard');localStorage.setItem(p+'email','fixture@example.invalid');}",prefix)
         # Loss of exact visible identity during the wizard, including asynchronous delay.
         for mode in ("drift","hide","replace","late","host","mousedown"):
             page.goto(fresh)
