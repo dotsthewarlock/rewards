@@ -3,7 +3,7 @@ from pathlib import Path
 import os
 import json
 from tempfile import TemporaryDirectory
-from playwright.sync_api import sync_playwright, expect
+from playwright.sync_api import sync_playwright, expect, Error as PlaywrightError
 from claim_fixture import CODE, URL, success_fixture, assert_captured, FLAT, NESTED, BAD_FIELDS, legacy_capture_fixture, CAPTURE_FAULT
 from queue_removal_fixture import ROWS, FAULT, seed, snapshot as queue_snapshot, assert_removed, hold_lock, isolated_world, fault_in_world
 from foreground_fixture import exercise_final, URL as FINAL_URL, FIXTURE as FINAL_FIXTURE, WORKFLOW_FIXTURE, show_linked_success, assert_final_captured, HIDDEN_BARCODE_FIXTURE, enter_hidden_barcode, inactive_barcode, hidden_final
@@ -572,6 +572,22 @@ with TemporaryDirectory() as profile, sync_playwright() as p:
             assert not confirm_legacy(t,token)["ok"] and queue_snapshot(page)==before
             page.locator(".codes-container .text").first.evaluate("el=>el.textContent='PIN: 0000'")
             token=prepare(t)
+            # Visibility loss invalidates even a same-document review.
+            other_page=ctx.new_page()
+            other_page.bring_to_front()
+            page.wait_for_function("document.hidden")
+            other_page.close()
+            page.bring_to_front()
+            assert not confirm_legacy(t,token)["ok"] and queue_snapshot(page)==before
+            token=prepare(t)
+            cdp,world=isolated_world(ctx,page)
+            try:
+                fault_in_world(cdp,world,"globalThis.originalCaptureNow=Date.now;Date.now=()=>globalThis.originalCaptureNow()+61000")
+                assert not confirm_legacy(t,token)["ok"] and queue_snapshot(page)==before
+            finally:
+                fault_in_world(cdp,world,"Date.now=globalThis.originalCaptureNow;delete globalThis.originalCaptureNow")
+                cdp.detach()
+            token=prepare(t)
             page.locator(".confirmation-block").evaluate("el=>el.replaceWith(el.cloneNode(true))")
             assert not confirm_legacy(t,token)["ok"] and queue_snapshot(page)==before
             # The legacy overlay and bookmarklet host are independent
@@ -817,7 +833,7 @@ with TemporaryDirectory() as profile, sync_playwright() as p:
         print("Both recording preference states survive full profile restart; earlier observations retained PASS",flush=True)
         # Ordinary unpacked extension reload in an isolated synthetic profile.
         # No merchant page navigation, injection, added permissions or actual-device test.
-        ctx.route(URL,lambda route:route.fulfill(status=200,content_type="text/html",body=legacy_capture_fixture()))
+        ctx.route("https://**/*",lambda route:route.fulfill(status=200,content_type="text/html",body=legacy_capture_fixture()) if route.request.url==URL else route.abort())
         preserved=ctx.new_page()
         preserved.goto(URL)
         preserved.bring_to_front()
@@ -825,18 +841,29 @@ with TemporaryDirectory() as profile, sync_playwright() as p:
         old=worker.evaluate("""async id=>{for(let i=0;i<50;i++){const r=await inspectTab(id);if(r.recovery?.kind==='legacy')return r;await new Promise(r=>setTimeout(r,100));}throw Error('no initial delivery target')}""",delivery_tab)
         original=queue_snapshot(preserved)
         preserved.evaluate("window.deliveryDocumentMarker='preserved';window.deliveryRoot=document.querySelector('main')")
+        delivery_panel=None
         try:
-            with ctx.expect_event("serviceworker",timeout=15000) as restarted:
-                worker.evaluate("()=>{setTimeout(()=>chrome.runtime.reload(),100);return true;}")
-            worker=restarted.value
-            result=worker.evaluate("""async id=>{for(let i=0;i<20;i++){const r=await inspectTab(id);if(r.target)return r;await new Promise(r=>setTimeout(r,100));}return await inspectTab(id)}""",delivery_tab)
-            if result.get("target"):
-                assert result["target"]["documentToken"]!=old["target"]["documentToken"]
-                assert not worker.evaluate("t=>legacyCaptureTab(t,'prepareLegacyCapture')",old["target"])["ok"]
-                print("Synthetic ordinary MV3 reload: new attachment observed; actual exclusive cross-generation transition remains UNVERIFIED",flush=True)
-            else:
-                print("Synthetic ordinary MV3 reload: preserved confirmation has no verified new content attachment; delivery BLOCKED",flush=True)
+            # A worker is allowed to be suspended. Opening the existing
+            # workspace is the ordinary supported way to wake it; never
+            # reload or reinject the merchant document.
+            delivery_id=worker.url.split("/")[2]
+            worker.evaluate("()=>{setTimeout(()=>chrome.runtime.reload(),100);return true;}")
+            preserved.wait_for_timeout(750)
+            try:
+                delivery_panel=ctx.new_page()
+                delivery_panel.goto(f"chrome-extension://{delivery_id}/index.html",timeout=10000)
+                preserved.bring_to_front()
+                result=delivery_panel.evaluate("""async()=>{for(let i=0;i<20;i++){try{const r=await chrome.runtime.sendMessage({type:'companion.workspace',op:'inspect'});if(r?.target)return r;}catch{}await new Promise(r=>setTimeout(r,100));}return null}""")
+                if result and result.get("target") and result["target"]["documentToken"]!=old["target"]["documentToken"]:
+                    stale=delivery_panel.evaluate("t=>chrome.runtime.sendMessage({type:'companion.workspace',op:'prepareLegacyCapture',target:t})",old["target"])
+                    assert not stale["ok"]
+                    print("Synthetic ordinary MV3 reload and workspace opening: new attachment observed; actual exclusive cross-generation transition remains UNVERIFIED",flush=True)
+                else:
+                    print("Synthetic ordinary MV3 reload and workspace opening: no verified fresh content attachment; delivery BLOCKED",flush=True)
+            except PlaywrightError:
+                print("Synthetic ordinary MV3 reload and workspace opening: workspace connection unavailable; delivery BLOCKED",flush=True)
         finally:
+            if delivery_panel and not delivery_panel.is_closed():delivery_panel.close()
             assert preserved.url==URL and preserved.evaluate("window.deliveryDocumentMarker==='preserved'&&window.deliveryRoot===document.querySelector('main')&&window.merchantActions===0")
             assert queue_snapshot(preserved)==original
 

@@ -240,3 +240,11 @@ test('legacy capacity, same-source and same-credential conflicts do not write',a
    assert.equal((await captureLegacy(s)).ok,false);assert.deepEqual([...s.map],before);
  }
 });
+
+test('legacy same suffix is not source identity and cannot authorize capture',async()=>{
+ const s=legacyStore(),sameSuffix='1'+code.slice(1);
+ assert.equal(sameSuffix.slice(-4),code.slice(-4));assert.notEqual(sameSuffix,code);
+ const before=[...s.map];
+ assert.equal((await captureLegacy(s,{...card,sourceRedemptionCode:sameSuffix})).ok,false);
+ assert.deepEqual([...s.map],before);
+});

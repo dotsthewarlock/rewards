@@ -372,6 +372,11 @@ with sync_playwright() as p:
     expect(host.locator("#announcement")).to_contain_text("Capture not confirmed")
     assert snapshot(page)==before
     page.locator(".codes-container .text").first.evaluate("el=>el.textContent='PIN: 0000'")
+    review_legacy()
+    page.clock.fast_forward(61000)
+    host.get_by_role("button",name="Confirm legacy capture").click()
+    expect(host.locator("#announcement")).to_contain_text("Capture not confirmed")
+    assert snapshot(page)==before
     # A known legacy instance is a stop even with no overlay/lock.
     page.evaluate("window.__BS_REWARDS__={version:'15.2'}")
     host.get_by_role("button",name="Review legacy capture").click()

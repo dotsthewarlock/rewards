@@ -129,7 +129,7 @@ const legacyCaptureTab=(target,op,token,confirmed)=>{
   if(op==='cancelLegacyCapture')return scopedOperation(target,W.contentType(op),{token},r=>r?.ok===true?{ok:true}:null);
   if(confirmed!==true)return {ok:false,reason:'reconciliation-blocked'};
   return scopedOperation(target,W.contentType(op),{token,confirmed:true},r=>r?.ok===true&&r.status==='complete'?{ok:true,status:'complete'}:
-    r?.ok===false?(r.reason==='capture-unknown'&&r.durableComplete===true?{ok:false,reason:'capture-unknown',durableComplete:true}:{ok:false,reason:'reconciliation-blocked'}):null,true);
+    r?.ok===false?(r.reason==='capture-unknown'?{ok:false,reason:'capture-unknown',...(r.durableComplete===true?{durableComplete:true}:{})}:{ok:false,reason:'reconciliation-blocked'}):null,true);
 };
 function validatePrepared(result,target){
   if(result?.ok===false)return {ok:false,reason:'form-not-ready'};
