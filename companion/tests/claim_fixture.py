@@ -415,9 +415,49 @@ document.querySelector('button').addEventListener('click',()=>{{window.merchantA
         page.evaluate(script)
         assert cache()==after
         stopped()
+        # The old hidden-serial final step is not a fresh entry and must not mutate.
         page.evaluate("window.mode='post'")
         page.locator("#bsplay").click()
+        wait_idle()
+        assert cache()==after
+        stopped()
+        fresh=entry+"?fresh=1"
+        fresh_html=f"""<!doctype html><body data-slug="{SLUG}"><main class="bcr-redemption"><form id="new_workflow_data"><div class="step step_active"><input class="wizard-serial-number"><button type="button" id="next" disabled>Next</button><input type="email" id="workflow_data_email" hidden><button type="button" name="commit" hidden>Show &amp; Email Code</button><div id="target_errors"></div></div></form></main><script>
+window.merchantActions=0;window.events=0;window.mode='post';
+const form=document.querySelector('form'),serial=form.querySelector('.wizard-serial-number'),next=form.querySelector('#next'),email=form.querySelector('#workflow_data_email'),submit=form.querySelector('[name=commit]');
+for(const name of ['input','change','keydown','keypress','keyup','mousedown','click'])form.addEventListener(name,()=>window.events++);
+serial.addEventListener('input',()=>{{next.disabled=!/^\\d{{30}}$/.test(serial.value)}});
+next.addEventListener('click',()=>{{next.hidden=true;serial.readOnly=true;email.hidden=false;submit.hidden=false;}});
+email.addEventListener('input',()=>{{if(window.mode==='drift')serial.value='000000000000000000000000000001';if(window.mode==='hide')serial.hidden=true;if(window.mode==='replace')serial.replaceWith(serial.cloneNode(true));if(window.mode==='host'){{const h=document.createElement('div');h.id='rewards-companion-dev';document.body.append(h);}}if(window.mode==='late')setTimeout(()=>serial.value='000000000000000000000000000001',50);}});
+submit.addEventListener('mousedown',()=>{{if(window.mode==='mousedown')serial.value='000000000000000000000000000001';}});
+submit.addEventListener('click',()=>{{window.merchantActions++;document.querySelector('#target_errors').innerHTML='<div class="form-error-inner">Too many requests (429)</div>';}});
+</script></body>"""
+        context.route(fresh,lambda route:route.fulfill(status=200,content_type="text/html",body=fresh_html))
+        # Wrong/nonblank/hidden/ambiguous initial identities and known resident host.
+        for mode in ("wrong","same","hidden","duplicate","host"):
+            page.goto(fresh)
+            page.evaluate("""([mode,code,other])=>{const s=document.querySelector('.wizard-serial-number');if(mode==='wrong')s.value=other;if(mode==='same')s.value=code;if(mode==='hidden')s.hidden=true;if(mode==='duplicate')s.after(s.cloneNode(true));}""",[mode,CODE,OTHER])
+            load()
+            if mode=="host": page.evaluate("()=>{const h=document.createElement('div');h.id='rewards-companion-dev';document.body.append(h);}")
+            page.locator("#bsplay").click()
+            wait_idle()
+            assert cache()==after and page.evaluate("window.events")==0,mode
+        # Loss of exact visible identity during the wizard, including asynchronous delay.
+        for mode in ("drift","hide","replace","late","host","mousedown"):
+            page.goto(fresh)
+            page.evaluate("([p,data,mode])=>{for(const [k,v] of Object.entries(data)){if(v===null)localStorage.removeItem(p+k);else localStorage.setItem(p+k,v)}window.mode=mode}",[prefix,after,mode])
+            load()
+            page.locator("#bsplay").click()
+            wait_idle()
+            stopped()
+            q=json.loads(cache()["queue"])
+            assert q[0]["id"]==rows[0]["id"] and q[0]["code"]==CODE and q[1]==rows[1],mode
+        page.goto(fresh)
+        page.evaluate("([p,data])=>{for(const [k,v] of Object.entries(data)){if(v===null)localStorage.removeItem(p+k);else localStorage.setItem(p+k,v)}}",[prefix,after])
+        load()
+        page.locator("#bsplay").click()
         page.wait_for_function("window.merchantActions===1")
+        assert page.locator(".wizard-serial-number").input_value()==CODE
         wait_idle()
         pending=cache()
         assert json.loads(pending["queue"])[0]["state"]=="pending"
@@ -479,6 +519,24 @@ document.querySelector('button').addEventListener('click',()=>{{window.merchantA
         review()
         assert cache()==before
         stopped()
+
+        # Existing idle Companion host blocks all initialization, including clipboard.
+        setup()
+        page.evaluate("""()=>{const h=document.createElement('div');h.id='rewards-companion-dev';document.body.append(h);Object.defineProperty(navigator,'clipboard',{value:{readText:async()=>{window.clipRead=true;return ''}},configurable:true});}""")
+        before=page.evaluate("JSON.stringify(Object.entries(localStorage).sort())")
+        page.evaluate(script)
+        assert page.evaluate("typeof window.__BS_REWARDS__==='undefined'&&!window.clipRead")
+        assert page.evaluate("JSON.stringify(Object.entries(localStorage).sort())")==before
+        stopped()
+        # Host appears in asynchronous hashing during capture: no cache writes or actions.
+        setup()
+        load()
+        before=cache()
+        page.evaluate("""()=>{const digest=crypto.subtle.digest.bind(crypto.subtle);crypto.subtle.digest=async(...args)=>{const result=await digest(...args);const h=document.createElement('div');h.id='rewards-companion-dev';document.body.append(h);return result;};}""")
+        review()
+        assert cache()==before
+        stopped()
+        print("v15.3 Master corrections: fresh visible exact binding, wrong/hidden/duplicate/stale identity, async drift, competing initialization and capture fences PASS",flush=True)
         print("v15.3 synthetic wizard: pre-submit restriction hold, explicit ready resume, post-submit 429, actual timeout, cancellation, destructive clear refusal, checked intent faults, Companion reader and restart PASS",flush=True)
         print("v15.3 pending recovery: explicit cancel/verified capture, restart/missing markers, reviewed/mismatch/duplicate/multiple pending, eight storage faults and both lock conflicts PASS",flush=True)
     finally:
