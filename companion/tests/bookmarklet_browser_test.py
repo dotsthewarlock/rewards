@@ -266,6 +266,7 @@ with sync_playwright() as p:
     host.get_by_role("button",name="Capture matching reward").click()
     expect(host.locator("#announcement")).to_contain_text("Capture not confirmed")
     assert page.evaluate("JSON.stringify(Object.entries(localStorage).sort())===window.before")
+    page.locator(".codes-container").evaluate("(el,html)=>el.innerHTML=html",'<span class="text">PIN: 0000</span><span class="text">Bonus Code: 000012345678</span>')
     host.get_by_role("button",name="Refresh connection").click()
     host.get_by_role("button",name="Capture matching reward").click()
     expect(host.locator("#announcement")).to_contain_text("Matching reward captured")

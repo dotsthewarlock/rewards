@@ -496,6 +496,14 @@ with TemporaryDirectory() as profile, sync_playwright() as p:
         for layout in (FLAT,NESTED):
             page.locator(".codes-container").evaluate("(el,html)=>el.innerHTML=html",layout)
             assert page.evaluate("code=>RewardsSuccess.readSuccess(document,code)",success_code)==captured
+        inline='<span class="text">PIN: 0000</span><span class="text">Bonus Code: 000012345678</span>'
+        adjacent='<section><b>PIN:</b><span class="text">0000</span></section><section>Bonus Code: <span class="text">000012345678</span></section>'
+        for layout in (inline,adjacent):
+            page.locator(".codes-container").evaluate("(el,html)=>el.innerHTML=html",layout)
+            assert page.evaluate("code=>RewardsSuccess.readSuccess(document,code)",success_code)==captured
+        for layout in (inline.replace("PIN: ",""),inline.replace("PIN: ","Code: "),inline.replace('class="text">PIN','class="text" hidden>PIN'),adjacent.replace("<b>PIN:</b>","<b>PIN:</b><b>PIN:</b>"),inline.replace("0000</span>","0000<span hidden>7</span></span>")):
+            page.locator(".codes-container").evaluate("(el,html)=>el.innerHTML=html",layout)
+            assert not page.evaluate("code=>RewardsSuccess.readSuccess(document,code)",success_code)["ok"]
         for name,layout in BAD_FIELDS.items():
             page.locator(".codes-container").evaluate("(el,html)=>el.innerHTML=html",layout)
             assert not page.evaluate("code=>RewardsSuccess.readSuccess(document,code)",success_code)["ok"],name
@@ -521,6 +529,7 @@ with TemporaryDirectory() as profile, sync_playwright() as p:
         assert not worker.evaluate("([t,a])=>reconcileTab(t,a)",[stale,attempt_id])["ok"]
         assert not worker.evaluate("([t,a])=>reconcileTab(t,a)",[target,"00000000-0000-0000-0000-000000000099"])["ok"]
         assert page.evaluate("JSON.stringify(Object.entries(localStorage).sort())===window.before")
+        page.locator(".codes-container").evaluate("(el,html)=>el.innerHTML=html",adjacent)
         result=worker.evaluate("([t,a])=>reconcileTab(t,a)",[target,attempt_id])
         assert result=={"ok":True,"status":"complete"},result
         assert_captured(page)

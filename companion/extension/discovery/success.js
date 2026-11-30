@@ -32,26 +32,64 @@
       // Every title is a boundary, including unknown labels; never borrow a
       // value across it or accept multiple/nested/hidden credential markers.
       const fields={};
-      let field=null,hasTitle=false;
-      for(const marker of containers[0].querySelectorAll('.title,.text')){
-        if(!D.visible(marker)||marker.parentElement.closest('.title,.text')||
-          marker.classList.contains('title')===marker.classList.contains('text'))return fail('ambiguous-fields');
-        if(marker.classList.contains('title')){
-          hasTitle=true;
-          const label=visibleText(marker,true).replace(/:$/,'').trim().toUpperCase();
-          if(!label)return fail('ambiguous-fields');
-          field=Object.hasOwn(aliases,label)?aliases[label]:null;
-          if(field){
-            if(Object.hasOwn(fields,field))return fail('ambiguous-fields');
-            fields[field]='';
+      const markers=[...containers[0].querySelectorAll('.title,.text')];
+      if(markers.length===2&&markers.every(m=>m.classList.contains('text')&&!m.classList.contains('title'))){
+        // Text-only layout: each marker must carry its own visible label, or
+        // have an exact, directly preceding visible label in the same parent.
+        // Neither DOM order nor credential length/format determines the role.
+        const role=label=>Object.hasOwn(aliases,label.toUpperCase())?aliases[label.toUpperCase()]:null;
+        const meaningful=node=>node.nodeType!==8&&(node.nodeType!==3||!!norm(node.nodeValue));
+        const labelNode=node=>{
+          if(node.nodeType===3)return norm(node.nodeValue);
+          if(node.nodeType!==1||!D.visible(node)||node.matches('.title,.text')||
+            node.querySelector('.title,.text'))return '';
+          return visibleText(node,true,'');
+        };
+        // Require a complete, unambiguous row sequence at each immediate
+        // marker parent: inline marker OR exact separate label + marker.
+        // Unpaired extra labels/content in that row are not authoritative.
+        for(const parent of new Set(markers.map(m=>m.parentElement))){
+          const nodes=[...parent.childNodes].filter(meaningful);
+          let label=null;
+          for(const node of nodes){
+            if(!markers.includes(node)){
+              const text=labelNode(node),separate=text.match(/^([^:]+):$/);
+              if(label||!separate||!(label=role(separate[1].trim())))return fail('ambiguous-fields');
+              continue;
+            }
+            if(!D.visible(node)||node.parentElement.closest('.title,.text')||
+              node.querySelector('.title,.text'))return fail('ambiguous-fields');
+            const raw=visibleText(node,true,''),inline=raw.match(/^([^:]+):\s*([^:]+)$/);
+            if(inline&&label)return fail('ambiguous-fields');
+            const key=inline?role(inline[1].trim()):label,value=norm(inline?inline[2]:raw);
+            if(!key||!value||value.includes(':')||Object.hasOwn(fields,key))return fail('ambiguous-fields');
+            fields[key]=value;
+            label=null;
           }
-        }else{
-          if(!hasTitle)return fail('ambiguous-fields');
-          if(!field)continue;
-          if(fields[field])return fail('ambiguous-fields');
-          const value=visibleText(marker,true,'');
-          if(!value)return fail('incomplete-reward');
-          fields[field]=value;
+          if(label)return fail('ambiguous-fields');
+        }
+      }else{
+        let field=null,hasTitle=false;
+        for(const marker of markers){
+          if(!D.visible(marker)||marker.parentElement.closest('.title,.text')||
+            marker.classList.contains('title')===marker.classList.contains('text'))return fail('ambiguous-fields');
+          if(marker.classList.contains('title')){
+            hasTitle=true;
+            const label=visibleText(marker,true).replace(/:$/,'').trim().toUpperCase();
+            if(!label)return fail('ambiguous-fields');
+            field=Object.hasOwn(aliases,label)?aliases[label]:null;
+            if(field){
+              if(Object.hasOwn(fields,field))return fail('ambiguous-fields');
+              fields[field]='';
+            }
+          }else{
+            if(!hasTitle)return fail('ambiguous-fields');
+            if(!field)continue;
+            if(fields[field])return fail('ambiguous-fields');
+            const value=visibleText(marker,true,'');
+            if(!value)return fail('incomplete-reward');
+            fields[field]=value;
+          }
         }
       }
       const form=root.closest('.redemption-form');
