@@ -151,6 +151,7 @@
         if(matchedHistory.length>1||matchedHistory.some(row=>row.giftKey!==k||(row.code&&row.code!==r.code))||
           history.some(row=>row.giftKey===k&&!matchedHistory.includes(row)))return fail('history-conflict');
         if(legacy){
+          if(sameGift.some(row=>row.key!==k))return fail('reward-conflict');
           // A hash-only row is corroboration, not source identity. Reject
           // conflicting supplied hashes and unverifiable SHA-only history.
           if(history.some(row=>typeof row.h==='string'&&/^[a-f0-9]{64}$/.test(row.h))&&!/^[a-f0-9]{64}$/.test(hash))return fail('history-conflict');

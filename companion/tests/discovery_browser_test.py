@@ -4,7 +4,7 @@ import os
 import json
 from tempfile import TemporaryDirectory
 from playwright.sync_api import sync_playwright, expect
-from claim_fixture import CODE, URL, success_fixture, assert_captured, FLAT, NESTED, BAD_FIELDS
+from claim_fixture import CODE, URL, success_fixture, assert_captured, FLAT, NESTED, BAD_FIELDS, legacy_capture_fixture, CAPTURE_FAULT
 from queue_removal_fixture import ROWS, FAULT, seed, snapshot as queue_snapshot, assert_removed, hold_lock, isolated_world, fault_in_world
 from foreground_fixture import exercise_final, URL as FINAL_URL, FIXTURE as FINAL_FIXTURE, WORKFLOW_FIXTURE, show_linked_success, assert_final_captured, HIDDEN_BARCODE_FIXTURE, enter_hidden_barcode, inactive_barcode, hidden_final
 source=Path(__file__).resolve().parents[1]/"extension"
@@ -536,6 +536,67 @@ with TemporaryDirectory() as profile, sync_playwright() as p:
         assert not worker.evaluate("([t,a])=>reconcileTab(t,a)",[target,attempt_id])["ok"]
         assert_captured(page)
         print("MV3 explicit linked reconciliation, mismatch, stale target and replay rejected PASS",flush=True)
+        # Real packaged worker/content and trusted workspace sender; synthetic-only.
+        legacy_url=URL+"?legacy=1"
+        ctx.route(legacy_url,lambda route:route.fulfill(status=200,content_type="text/html",body=legacy_capture_fixture()))
+        legacy_panel=ctx.new_page()
+        try:
+            legacy_panel.goto(f"chrome-extension://{ext_id}/index.html")
+            def reset_legacy():
+                page.goto(legacy_url)
+                page.bring_to_front()
+                worker.evaluate("""async id=>{for(let i=0;i<50;i++){const r=await inspectTab(id);if(r.recovery?.kind==='legacy')return r;await new Promise(r=>setTimeout(r,100));}throw Error('no legacy target')}""",tab)
+                return legacy_panel.evaluate("()=>chrome.runtime.sendMessage({type:'companion.workspace',op:'inspect'})")
+            def legacy_command(op,target,**fields):
+                return legacy_panel.evaluate("([op,target,fields])=>chrome.runtime.sendMessage({type:'companion.workspace',op,target,...fields})",[op,target,fields])
+            def prepare(t):
+                result=legacy_command("prepareLegacyCapture",t)
+                assert result["ok"],result
+                assert set(result["review"])=={"token","last4"} and result["review"]["last4"]==CODE[-4:]
+                assert CODE not in json.dumps(result) and "000012345678" not in json.dumps(result)
+                return result["review"]["token"]
+            def confirm_legacy(t,token):
+                return legacy_command("confirmLegacyCapture",t,token=token,confirmed=True)
+            state=reset_legacy()
+            t=state["target"]
+            assert state["recovery"]=={"kind":"legacy","last4":CODE[-4:]}
+            before=queue_snapshot(page)
+            token=prepare(t)
+            assert legacy_command("cancelLegacyCapture",t,token=token)=={"ok":True}
+            assert not confirm_legacy(t,token)["ok"] and queue_snapshot(page)==before
+            token=prepare(t)
+            assert not confirm_legacy(dict(t,documentToken="00000000-0000-0000-0000-000000000000"),token)["ok"]
+            page.locator(".codes-container .text").first.evaluate("el=>el.textContent='PIN: 1111'")
+            assert not confirm_legacy(t,token)["ok"] and queue_snapshot(page)==before
+            page.locator(".codes-container .text").first.evaluate("el=>el.textContent='PIN: 0000'")
+            token=prepare(t)
+            hold_lock(page)
+            assert not confirm_legacy(t,token)["ok"] and queue_snapshot(page)==before
+            page.evaluate("window.releaseQueueLock()")
+            page.wait_for_timeout(100)
+            assert not confirm_legacy(t,token)["ok"]
+            for field in ("giftcards","history","queue","active"):
+                for mode in ("throw","ignore"):
+                    state=reset_legacy();t=state["target"]
+                    token=prepare(t)
+                    cdp,world=isolated_world(ctx,page)
+                    try:
+                        fault_in_world(cdp,world,"("+CAPTURE_FAULT+")("+json.dumps([field,mode])+")")
+                        assert not confirm_legacy(t,token)["ok"]
+                        assert page.evaluate("localStorage.getItem('bs_rewards:CA1126VANW:active')!==null && window.merchantActions===0")
+                    finally:
+                        fault_in_world(cdp,world,"globalThis.restoreCaptureWrite()")
+                        cdp.detach()
+                    assert not confirm_legacy(t,token)["ok"]
+                    token=prepare(t)
+                    assert confirm_legacy(t,token)=={"ok":True,"status":"complete"}
+                    assert_captured(page)
+                    assert not confirm_legacy(t,token)["ok"]
+            print("Packaged MV3 legacy capture-only: trusted sender, masked/cancel/stale fingerprint, ownership, eight write faults, fresh review and no replay/advance PASS",flush=True)
+        finally:
+            legacy_panel.close()
+            page.bring_to_front()
+
         exercise_final(page,ctx,root)
         # Same-node visible -> inactive -> hidden transition, with silent value
         # mutation. No predicate changes or actual submissions are allowed.
@@ -738,4 +799,29 @@ with TemporaryDirectory() as profile, sync_playwright() as p:
         worker=ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker",timeout=15000)
         assert worker.evaluate("async()=>await diagnostics()")==on_state
         print("Both recording preference states survive full profile restart; earlier observations retained PASS",flush=True)
+        # Ordinary unpacked extension reload in an isolated synthetic profile.
+        # No merchant page navigation, injection, added permissions or actual-device test.
+        ctx.route(URL,lambda route:route.fulfill(status=200,content_type="text/html",body=legacy_capture_fixture()))
+        preserved=ctx.new_page()
+        preserved.goto(URL)
+        preserved.bring_to_front()
+        delivery_tab=worker.evaluate("async()=> (await chrome.tabs.query({active:true,currentWindow:true}))[0].id")
+        old=worker.evaluate("""async id=>{for(let i=0;i<50;i++){const r=await inspectTab(id);if(r.recovery?.kind==='legacy')return r;await new Promise(r=>setTimeout(r,100));}throw Error('no initial delivery target')}""",delivery_tab)
+        original=queue_snapshot(preserved)
+        preserved.evaluate("window.deliveryDocumentMarker='preserved';window.deliveryRoot=document.querySelector('main')")
+        try:
+            with ctx.expect_event("serviceworker",timeout=15000) as restarted:
+                worker.evaluate("()=>{setTimeout(()=>chrome.runtime.reload(),100);return true;}")
+            worker=restarted.value
+            result=worker.evaluate("""async id=>{for(let i=0;i<20;i++){const r=await inspectTab(id);if(r.target)return r;await new Promise(r=>setTimeout(r,100));}return await inspectTab(id)}""",delivery_tab)
+            if result.get("target"):
+                assert result["target"]["documentToken"]!=old["target"]["documentToken"]
+                assert not worker.evaluate("t=>legacyCaptureTab(t,'prepareLegacyCapture')",old["target"])["ok"]
+                print("Synthetic ordinary MV3 reload: new attachment observed; actual exclusive cross-generation transition remains UNVERIFIED",flush=True)
+            else:
+                print("Synthetic ordinary MV3 reload: preserved confirmation has no verified new content attachment; delivery BLOCKED",flush=True)
+        finally:
+            assert preserved.url==URL and preserved.evaluate("window.deliveryDocumentMarker==='preserved'&&window.deliveryRoot===document.querySelector('main')&&window.merchantActions===0")
+            assert queue_snapshot(preserved)==original
+
     finally:ctx.close()

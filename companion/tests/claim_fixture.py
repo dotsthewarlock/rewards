@@ -253,3 +253,21 @@ for(const name of ['click','input','change','keydown','submit']) form.addEventLi
         print(f"Legacy v{version} restart safety: parser/first reward throw/ignored write, retained fresh entry, missing submission markers, repeated invocation, zero actions/cache progression, alphanumeric linked confirmation recovery PASS",flush=True)
     finally:
         browser.close()
+
+# Already visible synthetic confirmation; no legacy bootstrap or merchant action.
+def legacy_capture_fixture():
+    return success_fixture().replace("Eligible Card: "+OTHER,"Eligible Card: "+CODE).replace(FLAT,'<span class="text">PIN: 0000</span><span class="text">Bonus Code: 000012345678</span>').replace(
+        "window.merchantActions=0;", """const key='bs_rewards:CA1126VANW:active';
+const legacy=JSON.parse(localStorage.getItem(key));
+delete legacy.schema;delete legacy.attempt;
+localStorage.setItem(key,JSON.stringify(legacy));
+window.merchantActions=0;""")
+
+CAPTURE_FAULT = """([field,mode])=>{
+ const set=Storage.prototype.setItem,remove=Storage.prototype.removeItem;
+ const key='bs_rewards:CA1126VANW:'+field;
+ const fault=()=>{if(mode==='throw')throw Error('synthetic capture failure');};
+ globalThis.restoreCaptureWrite=()=>{Storage.prototype.setItem=set;Storage.prototype.removeItem=remove;delete globalThis.restoreCaptureWrite;};
+ Storage.prototype.setItem=function(k,v){if(k===key)return fault();return set.call(this,k,v);};
+ Storage.prototype.removeItem=function(k){if(k===key)return fault();return remove.call(this,k);};
+}"""

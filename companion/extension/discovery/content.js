@@ -5,8 +5,8 @@
   if(window.top!==window||!D.allowedOrigin(location.origin)||globalThis.__rewardsDiscoveryLoaded)return;
   globalThis.__rewardsDiscoveryLoaded=true;
   const epoch=W.contextEpoch(()=>crypto.randomUUID());
-  let prepared=null,captureReview=null,captureTimer=null;
-  const clearCapture=()=>{captureReview?.cancel();captureReview=null;clearTimeout(captureTimer);};
+  let prepared=null,captureReview=null,captureTimer=null,captureGeneration=0;
+  const clearCapture=()=>{captureGeneration++;captureReview?.cancel();captureReview=null;clearTimeout(captureTimer);};
   document.addEventListener('visibilitychange',()=>{if(document.hidden)clearCapture();});
   const clearPrepared=()=>{prepared?.cancel();prepared=null;};
   let observer=null,timer=null,expiry=null,last='',generation=0,root=null,ancestors=[],stopped=false;
@@ -91,8 +91,8 @@
       if(m.type===W.contentType('revealReward'))return reply(L.revealReward(localStorage,report.campaign,m.snapshot,m.index));
       if(m.type===W.contentType('exportRewards'))return reply(L.exportRows(localStorage,report.campaign));
       if(m.type===W.contentType('prepareLegacyCapture')){
-        clearCapture();
-        const valid=()=>!stopped&&!!syncContext()&&m.documentToken===epoch.token&&document.visibilityState==='visible'&&!document.getElementById('bsp')&&!document.getElementById('rewards-companion-dev');
+        clearCapture();const version=captureGeneration;
+        const valid=()=>version===captureGeneration&&!stopped&&!!syncContext()&&m.documentToken===epoch.token&&document.visibilityState==='visible'&&!document.getElementById('bsp')&&!document.getElementById('rewards-companion-dev');
         const binding=globalThis.RewardsSuccess.prepareLegacyCapture(document,localStorage,navigator.locks,{origin:m.origin,campaign:m.campaign,documentToken:m.documentToken},valid);
         if(!binding.ok)return reply(binding);
         captureReview=binding;

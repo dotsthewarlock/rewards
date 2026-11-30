@@ -14,8 +14,8 @@ function launchBookmarklet(markup,css){
  const close=document.createElement('button');close.type='button';close.textContent='Close workspace';
  close.addEventListener('click',()=>{host.dispatchEvent(new Event('rewards-companion-close'));host.remove();});shell.prepend(close);
  root.append(style,shell);document.body.append(host);
- const epoch=W.contextEpoch(()=>crypto.randomUUID());let prepared=null,captureReview=null,captureTimer=null;
- const clearCapture=()=>{captureReview?.cancel();captureReview=null;clearTimeout(captureTimer);};
+ const epoch=W.contextEpoch(()=>crypto.randomUUID());let prepared=null,captureReview=null,captureTimer=null,captureGeneration=0;
+ const clearCapture=()=>{captureGeneration++;captureReview?.cancel();captureReview=null;clearTimeout(captureTimer);};
  const hideCapture=()=>{if(document.hidden)clearCapture();};
  document.addEventListener('visibilitychange',hideCapture);
  host.addEventListener('rewards-companion-close',()=>{clearCapture();document.removeEventListener('visibilitychange',hideCapture);},{once:true});
@@ -58,8 +58,8 @@ function launchBookmarklet(markup,css){
      if(op==='revealReward')return L.revealReward(localStorage,c.campaign,fields.snapshot,fields.index);
      if(op==='exportRewards')return L.exportRows(localStorage,c.campaign);
      if(op==='prepareLegacyCapture'){
-       clearCapture();
-       const valid=()=>host.isConnected&&!!syncContext()&&epoch.token===c.documentToken&&document.visibilityState==='visible'&&!document.getElementById('bsp')&&!window.__BS_REWARDS__;
+       clearCapture();const version=captureGeneration;
+       const valid=()=>version===captureGeneration&&host.isConnected&&!!syncContext()&&epoch.token===c.documentToken&&document.visibilityState==='visible'&&!document.getElementById('bsp')&&!window.__BS_REWARDS__;
        const binding=globalThis.RewardsSuccess.prepareLegacyCapture(document,localStorage,navigator.locks,c,valid);
        if(!binding.ok)return binding;
        captureReview=binding;
