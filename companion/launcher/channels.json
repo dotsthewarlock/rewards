@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "stable": {
-    "version": "15.4",
-    "path": "companion/launcher/releases/15.4/Redeem_Prepaid_Rewards_v15.4.js",
-    "sha256": "7d81e64f206d88ee6fdfa73628469110a1511027bdb4b1588d9b51a6d544af0f"
+    "version": "15.5",
+    "path": "companion/launcher/releases/15.5/Redeem_Prepaid_Rewards_v15.5.js",
+    "sha256": "82f88832b0a8713b306cb824487bbf9a6eefb2a605cdf108fce0ae5714778722"
   },
   "dev": {
     "version": "0.6.0-dev-1713e98e643e",
