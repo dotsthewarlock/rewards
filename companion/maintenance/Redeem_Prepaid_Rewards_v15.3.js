@@ -533,7 +533,7 @@
   const SHARED_LOCK='bs_rewards:companion:data-v1';
   const ownsLegacy=slug=>!competingEngine()&&LOCK.read(slug)?.tab===LOCK.tabId(slug);
   const rateRestriction=text=>/\brate[ -]?limit(?:ed|ing| exceeded)?\b|\btoo many requests\b|\b429\b/i.test(text);
-  function checkedTransition(item,from,to,phase,nextPhase,note,submitted) {
+  function checkedTransition(item,from,to,phase,nextPhase,note,submitted,guard=()=>true) {
     const slug=currentSlug;
     try {
       const s=recoverySnapshot(slug),row=s.rows?.find(r=>r.id===item.id&&r.code===item.code);
@@ -541,7 +541,7 @@
           s.rows.filter(r=>r.code===row.code&&r.state!=='duplicate').length!==1||
           s.rows.some(r=>r!==row&&(['pending','processing'].includes(r.state)||(!['complete','duplicate'].includes(r.state)&&r.submitted)))) return false;
       if (from==='processing'&&row.submitted) return false;
-      const current=()=>PAGE.slug()===slug&&ownsLegacy(slug)&&!APPCTL.stopRequested&&unchangedRecovery(slug,s);
+      const current=()=>PAGE.slug()===slug&&ownsLegacy(slug)&&!APPCTL.stopRequested&&guard()&&unchangedRecovery(slug,s);
       const write=(name,value)=>{
         if (!current()) throw Error('transition context changed');
         const key=keyFor(slug,name),next=value===null?null:JSON.stringify(value);
@@ -911,10 +911,10 @@
         }));
       }
     },
-    setValue(el, value, { enter = false, guard=()=>true } = {}) {
-      if (!el||APPCTL.stopRequested||!ownsLegacy(currentSlug)) return;
+    setValue(el, value, { enter = false, before=()=>true, guard=()=>true } = {}) {
+      if (!el||APPCTL.stopRequested||!ownsLegacy(currentSlug)||!before()) return;
       el.focus();
-      if (APPCTL.stopRequested||!ownsLegacy(currentSlug)||!el.isConnected) return;
+      if (APPCTL.stopRequested||!ownsLegacy(currentSlug)||!el.isConnected||!before()) return;
       const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
       const descriptor = Object.getOwnPropertyDescriptor(proto, 'value');
       const setter = descriptor && descriptor.set;
@@ -1968,12 +1968,11 @@
         if (next && visible(next)) {
           if (binding&&!binding.bound) {
             if (!identity(false)) return refuseIdentity();
-            binding.bound=true;
-            DOM.setValue(binding.serial,cur,{enter:true,guard:()=>identity(true)});
+            DOM.setValue(binding.serial,cur,{enter:true,before:()=>identity(false),guard:()=>{binding.bound=true;return identity(true);}});
             if (!identity(true)) return refuseIdentity();
             await sleep(jitter()); continue;
           }
-          if (binding&&!identity(true)) return refuseIdentity();
+          if (binding&&(!identity(true)||codeInput!==binding.serial)) return refuseIdentity();
           const serial = extractBarcode(codeInput && codeInput.value);
 
           if (enabled(next)) {
@@ -2013,8 +2012,8 @@
             UI.status(`Loaded barcode …${cur.slice(-4)}`, 'pending');
           } else {
             codeInput.focus();
-            DOM.fireValueEvents(codeInput);
-            DOM.pressEnter(codeInput);
+            DOM.fireValueEvents(codeInput,()=>identity(true));
+            DOM.pressEnter(codeInput,()=>identity(true));
           }
           await sleep(jitter());
           continue;
@@ -2031,10 +2030,10 @@
             return false;
           }
 
-          DOM.setValue(emailInput,email,{guard:()=>identity(true)});
+          DOM.setValue(emailInput,email,{before:()=>identity(true)&&DOM.email()===emailInput,guard:()=>identity(true)&&DOM.email()===emailInput});
           if (!identity(true)||!ownsLegacy(currentSlug)) return refuseIdentity();
           const confirm = DOM.emailConfirm();
-          if (confirm) DOM.setValue(confirm,email,{guard:()=>identity(true)});
+          if (confirm) DOM.setValue(confirm,email,{before:()=>identity(true)&&DOM.emailConfirm()===confirm,guard:()=>identity(true)&&DOM.emailConfirm()===confirm});
           if (!identity(true)||!ownsLegacy(currentSlug)) return refuseIdentity();
           const terms = DOM.terms();
           if (terms && !terms.checked) {
@@ -2070,7 +2069,7 @@
             return false;
           }
           const submittedAt = Date.now();
-          if (!checkedTransition(item,'processing','pending','processing','submitted','Submission intent recorded; awaiting confirmation',submittedAt)) {
+          if (!checkedTransition(item,'processing','pending','processing','submitted','Submission intent recorded; awaiting confirmation',submittedAt,()=>identity(true))) {
             UI.status('Submission intent not durably verified — no final click','pending');
             return false;
           }
@@ -2126,12 +2125,11 @@
         if (codeInput && editable(codeInput)) {
           if (binding&&!binding.bound) {
             if (!identity(false)) return refuseIdentity();
-            binding.bound=true;
-            DOM.setValue(binding.serial,cur,{enter:true,guard:()=>identity(true)});
+            DOM.setValue(binding.serial,cur,{enter:true,before:()=>identity(false),guard:()=>{binding.bound=true;return identity(true);}});
             if (!identity(true)) return refuseIdentity();
             await sleep(jitter()); continue;
           }
-          if (binding&&!identity(true)) return refuseIdentity();
+          if (binding&&(!identity(true)||codeInput!==binding.serial)) return refuseIdentity();
           const serial = extractBarcode(codeInput.value);
           if (serial && serial !== cur) {
             UI.status(`Barcode field already contains another code …${serial.slice(-4)} — stopped`, 'error');
@@ -2140,8 +2138,8 @@
           if (!serial) DOM.setValue(codeInput, cur, { enter: true });
           else {
             codeInput.focus();
-            DOM.fireValueEvents(codeInput);
-            DOM.pressEnter(codeInput);
+            DOM.fireValueEvents(codeInput,()=>identity(true));
+            DOM.pressEnter(codeInput,()=>identity(true));
           }
           await sleep(jitter());
           continue;
@@ -2168,8 +2166,8 @@
         return;
       }
       const recovering=state.held||state.explicit;
-      const intended=state.active?.phase==='processing'?state.rows.find(r=>r.id===state.active.id):state.rows.find(r=>r.state==='queued');
-      const binding=recovering?recoveryEntry(intended):null;
+      const intended=state.rows.find(r=>r.state==='queued'||(state.active?.phase==='processing'&&r.id===state.active.id));
+      const binding=recovering&&(!state.active||state.active.id===intended?.id)?recoveryEntry(intended):null;
       if ((recovering&&!binding)||DOM.errorText()||CAP.challengeVisible()) {
         UI.status(recovering?'Recovery requires fresh visible empty code entry — queue preserved':'Merchant not ready — queue preserved','pending'); return;
       }
