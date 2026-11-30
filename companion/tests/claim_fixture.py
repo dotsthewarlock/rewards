@@ -60,6 +60,7 @@ def exercise_legacy_maintenance(playwright):
         _exercise_legacy_maintenance(playwright,version)
     _exercise_pending_recovery(playwright)
     _exercise_v154(playwright)
+    _exercise_v155(playwright)
 
 def _exercise_legacy_maintenance(playwright,version):
     from pathlib import Path
@@ -834,5 +835,111 @@ submit.addEventListener('click',()=>{{window.merchantActions++;errors.innerHTML=
         assert rows[2]==json.loads(before["queue"])[2]
         print("v15.4 native prefilled-entry regression: synthetic manual challenge boundary, exact unchanged cache on refusal and manual field clear, explicit fresh rebind, wrong/hidden/ambiguous/readonly/competing/pending/mismatch refusal, consumed budget and existing flag preservation PASS",flush=True)
         print("v15.4: welcome unknown exclusion, exact evidence, continued other item, reimport, checked flags, competing/restriction, bounded pre-final retry/flag and restart PASS",flush=True)
+    finally:
+        browser.close()
+
+
+def _exercise_v155(playwright):
+    """Reviewed retained pre-final entry recovery on exact v15.5 runtime."""
+    from pathlib import Path
+    from hashlib import sha256
+    import subprocess
+    base=Path(__file__).resolve().parents[1]
+    source=base/"maintenance/Redeem_Prepaid_Rewards_v15.5.js"
+    script=source.read_text()
+    print("v15.5 SHA256 "+sha256(source.read_bytes()).hexdigest()+" blob "+subprocess.check_output(["git","hash-object",str(source)],cwd=base).decode().strip(),flush=True)
+    browser=playwright.chromium.launch()
+    try:
+        context=browser.new_context()
+        page=context.new_page()
+        prefix="bs_rewards:"+SLUG+":"
+        entry=URL.rsplit("/",1)[0]+"/v155-entry"
+        html=f"""<!doctype html><body data-slug="{SLUG}"><main class="bcr-redemption"><form id="new_workflow_data"><div class="step step_active"><input class="wizard-serial-number"><button type="button" id="next" disabled>Next</button><input type="email" id="workflow_data_email" hidden><button type="button" name="commit" hidden>Show &amp; Email Code</button><div id="target_errors"></div></div></form></main><button id="manual" hidden>Synthetic manual verification</button><script>
+window.nextActions=0;window.merchantActions=0;window.serialEvents=0;window.seen=[];window.mode='normal';
+const serial=document.querySelector('.wizard-serial-number'),next=document.querySelector('#next'),email=document.querySelector('#workflow_data_email'),submit=document.querySelector('[name=commit]'),errors=document.querySelector('#target_errors'),manual=document.querySelector('#manual');
+for(const type of ['input','change','keydown','keypress','keyup'])serial.addEventListener(type,()=>window.serialEvents++);
+serial.addEventListener('input',()=>{{next.disabled=!/^\\d{{30}}$/.test(serial.value)}});
+next.addEventListener('mousedown',()=>{{if(window.mode==='mousedown')serial.value='{OTHER}';}});
+next.addEventListener('click',()=>{{window.nextActions++;window.seen.push(serial.value);if(window.mode==='challenge'||window.mode==='again'){{const frame=document.createElement('iframe');frame.title='recaptcha challenge';frame.id='fixture-challenge';document.body.append(frame);manual.hidden=false;return;}}if(window.mode==='repeat'){{next.disabled=true;setTimeout(()=>next.disabled=false,350);return;}}next.hidden=true;serial.readOnly=true;email.hidden=false;submit.hidden=false;}});
+manual.addEventListener('click',()=>{{document.querySelector('#fixture-challenge').remove();manual.hidden=true;serial.value='{CODE}';next.disabled=false;window.mode='normal';}});
+submit.addEventListener('click',()=>{{window.merchantActions++;errors.innerHTML='<div class="form-error-inner">Too many requests</div>';}});
+</script></body>"""
+        context.route("**/*",lambda route:route.fulfill(status=200,content_type="text/html",body=html) if route.request.url==entry else route.abort())
+        def seed(mode="processing"):
+            page.goto(entry)
+            page.bring_to_front()
+            page.evaluate("""([p,code,other,mode])=>{localStorage.clear();const q=[{id:'first',code,state:'processing',created:1,updated:1},{id:'next',code:other,state:'queued',created:2,updated:2}];let a={id:'first',code,phase:'processing',ts:1};if(mode==='challenge'){q[0].state='queued';a=null;window.mode='challenge';}else{serial.value=mode==='wrong'?other:code;next.disabled=false;}if(mode==='held'){q[0].state='queued';q[0].note='Merchant restriction before final submission; explicit resume required';a=null;}if(mode==='unknown'){q[0].state='queued';a=null;q[1].state='complete';q[1].note='Exact pending reward verified; explicit resume required';}if(mode==='pending'){q[0].state='pending';q[0].submitted=1;a.phase='submitted';}if(mode==='mismatch')a.code=other;if(mode==='exhausted')q[0].v154Retry=1;if(mode==='flag'){const row={id:'excluded',code:'000000000000000000000000000002',state:'pending',submitted:3};q.push({...row,state:'duplicate',note:'Set aside — submission outcome unknown',v154Flag:{version:1,kind:'unknown',row,active:null}});}if(mode==='hidden')serial.hidden=true;if(mode==='readonly')serial.readOnly=true;if(mode==='ambiguous')serial.after(serial.cloneNode(true));if(mode==='disabled')next.disabled=true;if(mode==='restriction')errors.innerHTML='<div class="form-error-inner">Too many requests</div>';if(mode==='active-challenge'){const frame=document.createElement('iframe');frame.title='recaptcha challenge';document.body.append(frame);}if(mode==='linked')localStorage.setItem(p+'history',JSON.stringify([{code,h:'fixture'}]));if(a)localStorage.setItem(p+'active',JSON.stringify(a));localStorage.setItem(p+'queue',JSON.stringify(q));localStorage.setItem(p+'email','fixture@example.invalid');}""",[prefix,CODE,OTHER,mode])
+        def cache():
+            return page.evaluate("p=>Object.fromEntries(['giftcards','history','queue','active'].map(n=>[n,localStorage.getItem(p+n)]))",prefix)
+        def load():
+            page.evaluate(script)
+            page.wait_for_function("window.__BS_REWARDS__?.version==='15.5'")
+        def idle():
+            page.wait_for_function("p=>localStorage.getItem(p+'lock')===null&&!document.querySelector('#bsplay').classList.contains('running')&&document.querySelector('#bsplay').textContent!=='Stopping…'",arg=prefix,timeout=40000)
+        def review(accept=True):
+            page.once("dialog",lambda d:d.accept() if accept else d.dismiss())
+            page.locator("#bsplay").click()
+            idle()
+        seed("challenge")
+        load()
+        page.wait_for_selector("#fixture-challenge",state="visible")
+        idle()
+        paused=cache()
+        page.locator("#manual").click()
+        events=page.evaluate("window.serialEvents")
+        review(False)
+        assert cache()==paused and page.evaluate("window.nextActions===1&&window.merchantActions===0")
+        review()
+        assert page.evaluate("window.seen")==[CODE,CODE]
+        assert page.evaluate("window.merchantActions")==1 and page.evaluate("window.serialEvents")==events
+        q=json.loads(cache()["queue"])
+        assert q[0]["state"]=="pending" and q[0]["v154Retry"]==1 and q[1]==json.loads(paused["queue"])[1]
+        for mode in ("processing","held","flag"):
+            seed(mode)
+            before=cache()
+            load()
+            assert cache()==before and page.evaluate("window.nextActions===0")
+            review()
+            after=json.loads(cache()["queue"])
+            assert after[0]["state"]=="pending" and after[0]["v154Retry"]==1
+            assert page.evaluate("window.seen")==[CODE] and page.evaluate("window.merchantActions===1&&window.serialEvents===0")
+            assert after[1:]==json.loads(before["queue"])[1:]
+        for mode in ("wrong","hidden","readonly","ambiguous","disabled","unknown","pending","mismatch","exhausted","restriction","active-challenge","host","lock"):
+            seed(mode)
+            before=cache()
+            load()
+            if mode=="host": page.evaluate("()=>{const h=document.createElement('div');h.id='rewards-companion-dev';document.body.append(h)}")
+            if mode=="lock": page.evaluate("p=>localStorage.setItem(p+'lock',JSON.stringify({tab:'other',ts:1}))",prefix)
+            dialogs=[]
+            def unexpected(d):
+                dialogs.append(d.message)
+                d.accept()
+            page.on("dialog",unexpected)
+            page.locator("#bsplay").click()
+            page.wait_for_timeout(200)
+            page.remove_listener("dialog",unexpected)
+            assert cache()==before and page.evaluate("window.nextActions+window.merchantActions+window.serialEvents")==0,mode
+            if mode not in ("lock",): assert not dialogs,mode
+        seed("linked")
+        before=cache()
+        load()
+        review()
+        assert cache()==before and page.evaluate("window.nextActions+window.merchantActions")==0
+        for mode in ("mousedown","again","repeat"):
+            seed()
+            load()
+            page.evaluate("mode=>window.mode=mode",mode)
+            review()
+            assert page.evaluate("window.merchantActions")==0
+            assert page.evaluate("window.nextActions")==int(mode!="mousedown")
+            assert json.loads(cache()["queue"])[0]["v154Retry"]==1
+        for mode in ("throw","ignore"):
+            seed()
+            before=cache()
+            load()
+            page.evaluate("""([p,mode])=>{const set=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k===p+'queue'&&JSON.parse(v).some(r=>r.v154Retry===1)){if(mode==='throw')throw Error('retry budget write');return;}return set.call(this,k,v);}}""",[prefix,mode])
+            review()
+            assert cache()==before and page.evaluate("window.nextActions+window.merchantActions")==0
+        print("v15.5 retained entry: manual challenge/repopulation, reviewed cancellation and exact resume, held/flag lineage, wrong/hidden/readonly/ambiguous/disabled/unknown/pending/exhausted/restriction/competing refusal, linked evidence, mousedown drift, recurring challenge, repeat and budget faults PASS",flush=True)
     finally:
         browser.close()
