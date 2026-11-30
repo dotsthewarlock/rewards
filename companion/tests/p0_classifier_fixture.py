@@ -76,6 +76,7 @@ def exercise_p0_classifier(playwright):
               window.fetch=forbidden;XMLHttpRequest.prototype.open=forbidden;navigator.sendBeacon=forbidden;
               if(navigator.locks)navigator.locks.request=forbidden;
               if(navigator.clipboard){navigator.clipboard.writeText=forbidden;navigator.clipboard.readText=forbidden;}
+              window.p0Before=null; // include the harness's own snapshot slot in its baseline
               window.p0Before={dom:document.documentElement.outerHTML,root:document.querySelector('main'),url:location.href,storage:JSON.stringify(Object.entries(localStorage).sort()),session:JSON.stringify(Object.entries(sessionStorage).sort()),keys:Object.getOwnPropertyNames(window).sort().join('|')};
             }""")
             result=page.evaluate(source)
