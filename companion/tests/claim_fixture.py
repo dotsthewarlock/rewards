@@ -58,6 +58,7 @@ def assert_captured(page, number="000012345678", pin="0000"):
 def exercise_legacy_maintenance(playwright):
     for version in ('15.1','15.2'):
         _exercise_legacy_maintenance(playwright,version)
+    _exercise_pending_recovery(playwright)
 
 def _exercise_legacy_maintenance(playwright,version):
     from pathlib import Path
@@ -274,3 +275,94 @@ CAPTURE_FAULT = """([field,mode])=>{
  Storage.prototype.setItem=function(k,v){if(k===key)return fault();return set.call(this,k,v);};
  Storage.prototype.removeItem=function(k){if(k===key)return fault();return remove.call(this,k);};
 }"""
+
+
+def _exercise_pending_recovery(playwright):
+    """v15.3 explicit recovery, no merchant traffic and no advancement."""
+    from pathlib import Path
+    from hashlib import sha256
+    import subprocess
+    base=Path(__file__).resolve().parents[1]
+    source=base/"maintenance/Redeem_Prepaid_Rewards_v15.3.js"
+    script=source.read_text()
+    print("v15.3 candidate SHA256 "+sha256(source.read_bytes()).hexdigest()+" blob "+subprocess.check_output(["git","hash-object",str(source)],cwd=base).decode().strip(),flush=True)
+    browser=playwright.chromium.launch()
+    try:
+        context=browser.new_context()
+        prefix="bs_rewards:"+SLUG+":"
+        entry=URL.rsplit("/",1)[0]+"/synthetic-entry"
+        entry_html=f"""<!doctype html><body data-slug="{SLUG}"><main class="bcr-redemption"><form id="new_workflow_data"><div class="step step_active"><input class="wizard-serial-number"><button type="button">Get My Bonus</button></div></form></main><script>window.merchantActions=0;document.querySelector('main').addEventListener('click',()=>window.merchantActions++);</script></body>"""
+        def route_fixture(route):
+            if route.request.url==URL: route.fulfill(status=200,content_type="text/html",body=legacy_capture_fixture())
+            elif route.request.url==entry: route.fulfill(status=200,content_type="text/html",body=entry_html)
+            else: route.abort()
+        context.route("**/*",route_fixture)
+        page=context.new_page()
+        def cache():
+            return page.evaluate("p=>Object.fromEntries(['giftcards','history','queue','active'].map(n=>[n,localStorage.getItem(p+n)]))",prefix)
+        def setup():
+            page.goto(URL)
+            page.bring_to_front()
+        def load():
+            page.evaluate(script)
+            page.wait_for_function("window.__BS_REWARDS__?.version==='15.3'")
+        def review(accept=True):
+            page.once("dialog",lambda d:d.accept() if accept else d.dismiss())
+            page.locator("#bsplay").click()
+            page.wait_for_function("document.querySelector('#bsplay').textContent!=='Cancel verification'")
+        def stopped():
+            assert page.evaluate("window.merchantActions")==0
+        setup()
+        before=cache()
+        load()
+        assert cache()==before
+        stopped()
+        review(False)
+        assert cache()==before
+        stopped()
+        review()
+        assert_captured(page)
+        stopped()
+        # No confirmation on the next document; exact pending bytes survive repeated launch.
+        for mode in ("normal","missing","reviewed","mismatch","duplicate","competing"):
+            setup()
+            page.evaluate("""([p,mode,other])=>{let q=JSON.parse(localStorage.getItem(p+'queue')),a=JSON.parse(localStorage.getItem(p+'active'));if(mode==='missing'){delete q[0].submitted;localStorage.removeItem(p+'active')}if(mode==='reviewed'){a.schema='rewards.pending/1';localStorage.setItem(p+'active',JSON.stringify(a))}if(mode==='mismatch'){a.code=other;localStorage.setItem(p+'active',JSON.stringify(a))}if(mode==='duplicate')q.push({...q[0],id:'second-pending'});if(mode==='competing')q[1].state='pending';localStorage.setItem(p+'queue',JSON.stringify(q))}""",[prefix,mode,OTHER])
+            before=cache()
+            page.goto(entry)
+            load()
+            page.locator("#bsplay").click()
+            page.evaluate(script)
+            assert cache()==before,mode
+            stopped()
+        # Exact visible confirmation; all existing capture writes must fail closed.
+        for field in ("giftcards","history","queue","active"):
+            for mode in ("throw","ignore"):
+                setup()
+                page.evaluate(CAPTURE_FAULT,[field,mode])
+                load()
+                review()
+                stopped()
+                after=cache()
+                assert after["active"] is not None,(field,mode)
+                assert json.loads(after["queue"])[1]["state"]=="queued"
+                page.evaluate("restoreCaptureWrite()")
+                review()
+                assert_captured(page)
+        # A legacy lock, even stale, or the shared Companion lock blocks review.
+        setup()
+        page.evaluate("p=>localStorage.setItem(p+'lock',JSON.stringify({tab:'other',ts:1}))",prefix)
+        before=cache()
+        load()
+        review()
+        assert cache()==before
+        stopped()
+        page.evaluate("p=>localStorage.removeItem(p+'lock')",prefix)
+        page.evaluate("()=>{navigator.locks.request('bs_rewards:companion:data-v1',()=>new Promise(r=>{window.unlockFixture=r}));}")
+        page.wait_for_function("typeof window.unlockFixture==='function'")
+        review()
+        assert cache()==before
+        stopped()
+        page.evaluate("unlockFixture()")
+        print("v15.3 pending recovery: explicit cancel/verified capture, restart/missing markers, reviewed/mismatch/duplicate/multiple pending, eight storage faults and both lock conflicts PASS",flush=True)
+    finally:
+        browser.close()
