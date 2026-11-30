@@ -363,6 +363,98 @@ def _exercise_pending_recovery(playwright):
         assert cache()==before
         stopped()
         page.evaluate("unlockFixture()")
+
+        # Verified recovery remains explicit across fresh documents.
+        setup()
+        load()
+        review()
+        assert_captured(page)
+        after=cache()
+        page.goto(entry)
+        load()
+        page.evaluate(script)
+        assert cache()==after
+        stopped()
+        # Exact cached evidence repairs without a merchant action.
+        setup()
+        load()
+        review()
+        page.evaluate("""p=>{let q=JSON.parse(localStorage.getItem(p+'queue'));q[0].state='pending';localStorage.setItem(p+'queue',JSON.stringify(q));localStorage.setItem(p+'active',JSON.stringify({id:q[0].id,code:q[0].code,phase:'submitted',ts:1}));}""",prefix)
+        page.goto(entry)
+        load()
+        review()
+        assert_captured(page)
+        wizard=entry+"?wizard=1"
+        wizard_html=f"""<!doctype html><body data-slug="{SLUG}"><main class="bcr-redemption"><form id="new_workflow_data"><input class="wizard-serial-number" hidden><div class="step step_active"><input type="email" id="workflow_data_email"><button type="button" name="commit">Show &amp; Email Code</button><div id="target_errors"></div></div></form></main><script>
+window.merchantActions=0;window.mode='none';
+const err=()=>document.querySelector('#target_errors').innerHTML='<div class="form-error-inner">Too many requests (429)</div>';
+document.querySelector('#workflow_data_email').addEventListener('input',()=>{{if(window.mode==='pre')err()}});
+document.querySelector('button').addEventListener('click',()=>{{window.merchantActions++;if(window.mode==='post')err()}});
+</script></body>"""
+        context.route(wizard,lambda route:route.fulfill(status=200,content_type="text/html",body=wizard_html))
+        def seed_wizard(mode):
+            page.goto(wizard)
+            page.evaluate("""([p,code,other,mode])=>{localStorage.clear();localStorage.setItem(p+'queue',JSON.stringify([{id:'fixture-row',code,state:'queued'},{id:'next-row',code:other,state:'queued'}]));localStorage.setItem(p+'email','fixture@example.invalid');window.mode=mode}""",[prefix,CODE,OTHER,mode])
+        def wait_idle(timeout=12000):
+            page.wait_for_function("p=>localStorage.getItem(p+'lock')===null&&!document.querySelector('#bsplay').classList.contains('running')&&document.querySelector('#bsplay').textContent!=='Stopping…'",arg=prefix,timeout=timeout)
+        def companion_summary():
+            for name in ("identity","legacy"):
+                page.evaluate((base/"extension"/"core"/(name+".js")).read_text())
+            return page.evaluate("slug=>RewardsLegacy.summary(localStorage,slug)",SLUG)
+        seed_wizard("pre")
+        load()
+        page.wait_for_function("document.querySelector('#bsstatus').textContent.includes('stopped without final click')")
+        wait_idle()
+        after=cache()
+        rows=json.loads(after["queue"])
+        assert [row["state"] for row in rows]==["queued","queued"] and after["active"] is None
+        assert rows[0]["note"].startswith("Merchant restriction")
+        stopped()
+        page.reload()
+        load()
+        page.evaluate(script)
+        assert cache()==after
+        stopped()
+        page.evaluate("window.mode='post'")
+        page.locator("#bsplay").click()
+        page.wait_for_function("window.merchantActions===1")
+        wait_idle()
+        pending=cache()
+        assert json.loads(pending["queue"])[0]["state"]=="pending"
+        assert json.loads(pending["active"])["phase"]=="submitted"
+        assert json.loads(pending["queue"])[1]==rows[1]
+        assert companion_summary()["unresolved"] is True
+        page.reload()
+        load()
+        page.evaluate(script)
+        assert cache()==pending
+        stopped()
+        page.locator("#bsclearcache").click()
+        page.locator("#bsconfirmok").click()
+        assert cache()==pending
+        for mode in ("post","timeout","cancel"):
+            seed_wizard(mode)
+            load()
+            page.wait_for_function("window.merchantActions===1")
+            pending=cache()
+            if mode=="cancel": page.locator("#bsplay").click()
+            wait_idle(40000)
+            assert cache()==pending and page.evaluate("window.merchantActions")==1,mode
+            page.reload()
+            load()
+            page.evaluate(script)
+            assert cache()==pending,mode
+            stopped()
+        for field in ("queue","active"):
+            for mode in ("throw","ignore"):
+                seed_wizard("none")
+                page.evaluate("""([p,field,mode])=>{const set=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k===p+field&&((field==='active'&&JSON.parse(v).phase==='submitted')||(field==='queue'&&JSON.parse(v).some(r=>r.state==='pending')))){if(mode==='throw')throw Error('synthetic write failure');return;}return set.call(this,k,v);}}""",[prefix,field,mode])
+                load()
+                page.wait_for_function("document.querySelector('#bsstatus').textContent.includes('no final click')")
+                wait_idle()
+                stopped()
+                assert json.loads(cache()["queue"])[1]["state"]=="queued"
+        print("v15.3 synthetic wizard: pre-submit restriction hold, explicit ready resume, post-submit 429, actual timeout, cancellation, destructive clear refusal, checked intent faults, Companion reader and restart PASS",flush=True)
         print("v15.3 pending recovery: explicit cancel/verified capture, restart/missing markers, reviewed/mismatch/duplicate/multiple pending, eight storage faults and both lock conflicts PASS",flush=True)
     finally:
         browser.close()
