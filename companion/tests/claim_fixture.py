@@ -58,6 +58,7 @@ def assert_captured(page, number="000012345678", pin="0000"):
 def exercise_legacy_maintenance(playwright):
     for version in ('15.1','15.2'):
         _exercise_legacy_maintenance(playwright,version)
+    _exercise_pending_recovery(playwright)
 
 def _exercise_legacy_maintenance(playwright,version):
     from pathlib import Path
@@ -274,3 +275,291 @@ CAPTURE_FAULT = """([field,mode])=>{
  Storage.prototype.setItem=function(k,v){if(k===key)return fault();return set.call(this,k,v);};
  Storage.prototype.removeItem=function(k){if(k===key)return fault();return remove.call(this,k);};
 }"""
+
+
+def _exercise_pending_recovery(playwright):
+    """v15.3 explicit recovery, no merchant traffic and no advancement."""
+    from pathlib import Path
+    from hashlib import sha256
+    import subprocess
+    base=Path(__file__).resolve().parents[1]
+    source=base/"maintenance/Redeem_Prepaid_Rewards_v15.3.js"
+    script=source.read_text()
+    print("v15.3 candidate SHA256 "+sha256(source.read_bytes()).hexdigest()+" blob "+subprocess.check_output(["git","hash-object",str(source)],cwd=base).decode().strip(),flush=True)
+    browser=playwright.chromium.launch()
+    try:
+        context=browser.new_context()
+        prefix="bs_rewards:"+SLUG+":"
+        entry=URL.rsplit("/",1)[0]+"/synthetic-entry"
+        entry_html=f"""<!doctype html><body data-slug="{SLUG}"><main class="bcr-redemption"><form id="new_workflow_data"><div class="step step_active"><input class="wizard-serial-number"><button type="button">Get My Bonus</button></div></form></main><script>window.merchantActions=0;document.querySelector('main').addEventListener('click',()=>window.merchantActions++);</script></body>"""
+        def route_fixture(route):
+            if route.request.url==URL: route.fulfill(status=200,content_type="text/html",body=legacy_capture_fixture())
+            elif route.request.url==entry: route.fulfill(status=200,content_type="text/html",body=entry_html)
+            else: route.abort()
+        context.route("**/*",route_fixture)
+        page=context.new_page()
+        def cache():
+            return page.evaluate("p=>Object.fromEntries(['giftcards','history','queue','active'].map(n=>[n,localStorage.getItem(p+n)]))",prefix)
+        def setup():
+            page.goto(URL)
+            page.bring_to_front()
+        def load():
+            page.evaluate(script)
+            page.wait_for_function("window.__BS_REWARDS__?.version==='15.3'")
+        def review(accept=True):
+            page.once("dialog",lambda d:d.accept() if accept else d.dismiss())
+            page.locator("#bsplay").click()
+            page.wait_for_function("document.querySelector('#bsplay').textContent!=='Cancel verification'")
+        def stopped():
+            assert page.evaluate("window.merchantActions")==0
+        setup()
+        before=cache()
+        load()
+        assert cache()==before
+        stopped()
+        review(False)
+        assert cache()==before
+        stopped()
+        review()
+        assert_captured(page)
+        stopped()
+        # No confirmation on the next document; exact pending bytes survive repeated launch.
+        for mode in ("normal","missing","reviewed","mismatch","duplicate","competing"):
+            setup()
+            page.evaluate("""([p,mode,other])=>{let q=JSON.parse(localStorage.getItem(p+'queue')),a=JSON.parse(localStorage.getItem(p+'active'));if(mode==='missing'){delete q[0].submitted;localStorage.removeItem(p+'active')}if(mode==='reviewed'){a.schema='rewards.pending/1';localStorage.setItem(p+'active',JSON.stringify(a))}if(mode==='mismatch'){a.code=other;localStorage.setItem(p+'active',JSON.stringify(a))}if(mode==='duplicate')q.push({...q[0],id:'second-pending'});if(mode==='competing')q[1].state='pending';localStorage.setItem(p+'queue',JSON.stringify(q))}""",[prefix,mode,OTHER])
+            before=cache()
+            page.goto(entry)
+            load()
+            page.locator("#bsplay").click()
+            page.evaluate(script)
+            assert cache()==before,mode
+            stopped()
+        # Exact visible confirmation; all existing capture writes must fail closed.
+        for field in ("giftcards","history","queue","active"):
+            for mode in ("throw","ignore"):
+                setup()
+                page.evaluate(CAPTURE_FAULT,[field,mode])
+                load()
+                review()
+                stopped()
+                after=cache()
+                assert after["active"] is not None,(field,mode)
+                assert json.loads(after["queue"])[1]["state"]=="queued"
+                page.evaluate("restoreCaptureWrite()")
+                review()
+                assert_captured(page)
+        # A legacy lock, even stale, or the shared Companion lock blocks review.
+        setup()
+        page.evaluate("p=>localStorage.setItem(p+'lock',JSON.stringify({tab:'other',ts:1}))",prefix)
+        before=cache()
+        load()
+        review()
+        assert cache()==before
+        stopped()
+        page.evaluate("p=>localStorage.removeItem(p+'lock')",prefix)
+        page.evaluate("()=>{navigator.locks.request('bs_rewards:companion:data-v1',()=>new Promise(r=>{window.unlockFixture=r}));}")
+        page.wait_for_function("typeof window.unlockFixture==='function'")
+        review()
+        assert cache()==before
+        stopped()
+        page.evaluate("unlockFixture()")
+
+        # Verified recovery remains explicit across fresh documents.
+        setup()
+        load()
+        review()
+        assert_captured(page)
+        after=cache()
+        page.goto(entry)
+        load()
+        page.evaluate(script)
+        assert cache()==after
+        stopped()
+        # Exact cached evidence repairs without a merchant action.
+        setup()
+        load()
+        review()
+        page.evaluate("""p=>{let q=JSON.parse(localStorage.getItem(p+'queue'));q[0].state='pending';localStorage.setItem(p+'queue',JSON.stringify(q));localStorage.setItem(p+'active',JSON.stringify({id:q[0].id,code:q[0].code,phase:'submitted',ts:1}));}""",prefix)
+        page.goto(entry)
+        load()
+        review()
+        assert_captured(page)
+        wizard=entry+"?wizard=1"
+        wizard_html=f"""<!doctype html><body data-slug="{SLUG}"><main class="bcr-redemption"><form id="new_workflow_data"><input class="wizard-serial-number" hidden><div class="step step_active"><input type="email" id="workflow_data_email"><button type="button" name="commit">Show &amp; Email Code</button><div id="target_errors"></div></div></form></main><script>
+window.merchantActions=0;window.mode='none';
+const err=()=>document.querySelector('#target_errors').innerHTML='<div class="form-error-inner">Too many requests (429)</div>';
+document.querySelector('#workflow_data_email').addEventListener('input',()=>{{if(window.mode==='pre')err()}});
+document.querySelector('button').addEventListener('click',()=>{{window.merchantActions++;if(window.mode==='post')err()}});
+</script></body>"""
+        context.route(wizard,lambda route:route.fulfill(status=200,content_type="text/html",body=wizard_html))
+        def seed_wizard(mode):
+            page.goto(wizard)
+            page.evaluate("""([p,code,other,mode])=>{localStorage.clear();localStorage.setItem(p+'queue',JSON.stringify([{id:'fixture-row',code,state:'queued'},{id:'next-row',code:other,state:'queued'}]));localStorage.setItem(p+'email','fixture@example.invalid');window.mode=mode}""",[prefix,CODE,OTHER,mode])
+        def wait_idle(timeout=12000):
+            page.wait_for_function("p=>localStorage.getItem(p+'lock')===null&&!document.querySelector('#bsplay').classList.contains('running')&&document.querySelector('#bsplay').textContent!=='Stopping…'",arg=prefix,timeout=timeout)
+        def companion_summary():
+            for name in ("identity","legacy"):
+                page.evaluate((base/"extension"/"core"/(name+".js")).read_text())
+            return page.evaluate("slug=>RewardsLegacy.summary(localStorage,slug)",SLUG)
+        seed_wizard("pre")
+        load()
+        page.wait_for_function("document.querySelector('#bsstatus').textContent.includes('stopped without final click')")
+        wait_idle()
+        after=cache()
+        rows=json.loads(after["queue"])
+        assert [row["state"] for row in rows]==["queued","queued"] and after["active"] is None
+        assert rows[0]["note"].startswith("Merchant restriction")
+        stopped()
+        page.reload()
+        load()
+        page.evaluate(script)
+        assert cache()==after
+        stopped()
+        # The old hidden-serial final step is not a fresh entry and must not mutate.
+        page.evaluate("window.mode='post'")
+        page.locator("#bsplay").click()
+        wait_idle()
+        assert cache()==after
+        stopped()
+        fresh=entry+"?fresh=1"
+        fresh_html=f"""<!doctype html><body data-slug="{SLUG}"><main class="bcr-redemption"><form id="new_workflow_data"><div class="step step_active"><input class="wizard-serial-number"><button type="button" id="next" disabled>Next</button><input type="email" id="workflow_data_email" hidden><button type="button" name="commit" hidden>Show &amp; Email Code</button><div id="target_errors"></div></div></form></main><script>
+window.merchantActions=0;window.events=0;window.mode='post';
+const form=document.querySelector('form'),serial=form.querySelector('.wizard-serial-number'),next=form.querySelector('#next'),email=form.querySelector('#workflow_data_email'),submit=form.querySelector('[name=commit]');
+for(const name of ['input','change','keydown','keypress','keyup','mousedown','click'])form.addEventListener(name,()=>window.events++);
+serial.addEventListener('input',()=>{{next.disabled=!/^\\d{{30}}$/.test(serial.value)}});
+next.addEventListener('click',()=>{{next.hidden=true;serial.readOnly=true;email.hidden=false;submit.hidden=false;}});
+email.addEventListener('input',()=>{{if(window.mode==='drift')serial.value='000000000000000000000000000001';if(window.mode==='hide')serial.hidden=true;if(window.mode==='replace')serial.replaceWith(serial.cloneNode(true));if(window.mode==='inactive'){{const prior=document.createElement('div');prior.className='step';form.prepend(prior);prior.append(serial);}}if(window.mode==='host'){{const h=document.createElement('div');h.id='rewards-companion-dev';document.body.append(h);}}if(window.mode==='late')setTimeout(()=>serial.value='000000000000000000000000000001',50);}});
+submit.addEventListener('mousedown',()=>{{if(window.mode==='mousedown')serial.value='000000000000000000000000000001';}});
+submit.addEventListener('click',()=>{{window.merchantActions++;document.querySelector('#target_errors').innerHTML='<div class="form-error-inner">Too many requests (429)</div>';}});
+</script></body>"""
+        context.route(fresh,lambda route:route.fulfill(status=200,content_type="text/html",body=fresh_html))
+        # Wrong/nonblank/hidden/ambiguous initial identities and known resident host.
+        for mode in ("wrong","same","hidden","duplicate","host"):
+            page.goto(fresh)
+            page.evaluate("""([mode,code,other])=>{const s=document.querySelector('.wizard-serial-number');if(mode==='wrong')s.value=other;if(mode==='same')s.value=code;if(mode==='hidden')s.hidden=true;if(mode==='duplicate')s.after(s.cloneNode(true));}""",[mode,CODE,OTHER])
+            load()
+            if mode=="host": page.evaluate("()=>{const h=document.createElement('div');h.id='rewards-companion-dev';document.body.append(h);}")
+            page.locator("#bsplay").click()
+            wait_idle()
+            assert cache()==after and page.evaluate("window.events")==0,mode
+        # A recovered processing row also requires the fresh boundary before requeue.
+        for mode in ("processing","verified"):
+            page.goto(wizard)
+            page.evaluate("""([p,data,mode])=>{for(const [k,v] of Object.entries(data)){if(v===null)localStorage.removeItem(p+k);else localStorage.setItem(p+k,v)}const q=JSON.parse(data.queue);if(mode==='processing'){q[0].state='processing';q[0].note='';localStorage.setItem(p+'active',JSON.stringify({id:q[0].id,code:q[0].code,phase:'processing',ts:1}));}else{q[0].state='complete';q[0].note='Exact pending reward verified; explicit resume required';}localStorage.setItem(p+'queue',JSON.stringify(q));}""",[prefix,after,mode])
+            before=cache()
+            load()
+            page.locator("#bsplay").click()
+            wait_idle()
+            assert cache()==before,mode
+            stopped()
+        # A competing host that arrives while the opt-in clipboard read is pending
+        # prevents the import and any subsequent execution.
+        page.goto(wizard)
+        page.evaluate("""p=>{localStorage.clear();localStorage.setItem(p+'clipboard','1');Object.defineProperty(navigator,'clipboard',{value:{readText:async()=>{await new Promise(r=>setTimeout(r,20));const h=document.createElement('div');h.id='rewards-companion-dev';document.body.append(h);return '012345678901234567890123456789';}},configurable:true});}""",prefix)
+        before=cache()
+        load()
+        page.wait_for_selector("#rewards-companion-dev",state="attached")
+        page.wait_for_function("document.querySelector('#bsplay').textContent!=='Ⅱ Pause / Stop'")
+        assert cache()==before
+        stopped()
+        # Restore the original held queue and preference for the remaining cases.
+        page.evaluate("p=>{localStorage.removeItem(p+'clipboard');localStorage.setItem(p+'email','fixture@example.invalid');}",prefix)
+        # Loss of exact visible identity during the wizard, including asynchronous delay.
+        for mode in ("drift","hide","replace","inactive","late","host","mousedown"):
+            page.goto(fresh)
+            page.evaluate("([p,data,mode])=>{for(const [k,v] of Object.entries(data)){if(v===null)localStorage.removeItem(p+k);else localStorage.setItem(p+k,v)}window.mode=mode}",[prefix,after,mode])
+            load()
+            page.locator("#bsplay").click()
+            wait_idle()
+            stopped()
+            q=json.loads(cache()["queue"])
+            assert q[0]["id"]==rows[0]["id"] and q[0]["code"]==CODE and q[1]==rows[1],mode
+        page.goto(fresh)
+        page.evaluate("([p,data])=>{for(const [k,v] of Object.entries(data)){if(v===null)localStorage.removeItem(p+k);else localStorage.setItem(p+k,v)}}",[prefix,after])
+        load()
+        page.locator("#bsplay").click()
+        page.wait_for_function("window.merchantActions===1")
+        assert page.locator(".wizard-serial-number").input_value()==CODE
+        wait_idle()
+        pending=cache()
+        assert json.loads(pending["queue"])[0]["state"]=="pending"
+        assert json.loads(pending["active"])["phase"]=="submitted"
+        assert json.loads(pending["queue"])[1]==rows[1]
+        assert companion_summary()["unresolved"] is True
+        page.reload()
+        load()
+        page.evaluate(script)
+        assert cache()==pending
+        stopped()
+        page.locator("#bsclearcache").click()
+        page.locator("#bsconfirmok").click()
+        assert cache()==pending
+        for mode in ("post","timeout","cancel"):
+            seed_wizard(mode)
+            load()
+            page.wait_for_function("window.merchantActions===1")
+            pending=cache()
+            if mode=="cancel": page.locator("#bsplay").click()
+            wait_idle(40000)
+            assert cache()==pending and page.evaluate("window.merchantActions")==1,mode
+            page.reload()
+            load()
+            page.evaluate(script)
+            assert cache()==pending,mode
+            stopped()
+        for field in ("queue","active"):
+            for mode in ("throw","ignore"):
+                seed_wizard("none")
+                page.evaluate("""([p,field,mode])=>{const set=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k===p+field&&((field==='active'&&JSON.parse(v).phase==='submitted')||(field==='queue'&&JSON.parse(v).some(r=>r.state==='pending')))){if(mode==='throw')throw Error('synthetic write failure');return;}return set.call(this,k,v);}}""",[prefix,field,mode])
+                load()
+                page.wait_for_function("document.querySelector('#bsstatus').textContent.includes('no final click')")
+                wait_idle()
+                stopped()
+                assert json.loads(cache()["queue"])[1]["state"]=="queued"
+
+        # Clipboard import is opt-in, serialized before an ordinary wake and never on pending.
+        seed_wizard("post")
+        page.evaluate("""([p,code])=>{localStorage.removeItem(p+'queue');localStorage.setItem(p+'clipboard','1');Object.defineProperty(navigator,'clipboard',{value:{readText:async()=>{await new Promise(r=>setTimeout(r,30));return code}},configurable:true});}""",[prefix,CODE])
+        load()
+        page.wait_for_function("window.merchantActions===1")
+        wait_idle()
+        assert len(json.loads(cache()["queue"]))==1 and json.loads(cache()["queue"])[0]["code"]==CODE
+        pending=cache()
+        page.reload()
+        page.evaluate("""()=>Object.defineProperty(navigator,'clipboard',{value:{readText:async()=>{window.clipRead=true;return '000000000000000000000000000001'}},configurable:true})""")
+        load()
+        assert not page.evaluate("!!window.clipRead") and cache()==pending
+        stopped()
+        # Same-source but conflicting history hash is not authoritative.
+        setup()
+        load()
+        review()
+        page.evaluate("""p=>{let q=JSON.parse(localStorage.getItem(p+'queue')),h=JSON.parse(localStorage.getItem(p+'history'));q[0].state='pending';h[0].h='f'.repeat(64);localStorage.setItem(p+'queue',JSON.stringify(q));localStorage.setItem(p+'history',JSON.stringify(h));localStorage.setItem(p+'active',JSON.stringify({id:q[0].id,code:q[0].code,phase:'submitted',ts:1}));}""",prefix)
+        page.goto(entry)
+        load()
+        before=cache()
+        review()
+        assert cache()==before
+        stopped()
+
+        # Existing idle Companion host blocks all initialization, including clipboard.
+        setup()
+        page.evaluate("""()=>{const h=document.createElement('div');h.id='rewards-companion-dev';document.body.append(h);Object.defineProperty(navigator,'clipboard',{value:{readText:async()=>{window.clipRead=true;return ''}},configurable:true});}""")
+        before=page.evaluate("JSON.stringify(Object.entries(localStorage).sort())")
+        page.evaluate(script)
+        assert page.evaluate("typeof window.__BS_REWARDS__==='undefined'&&!window.clipRead")
+        assert page.evaluate("JSON.stringify(Object.entries(localStorage).sort())")==before
+        stopped()
+        # Host appears in asynchronous hashing during capture: no cache writes or actions.
+        setup()
+        load()
+        before=cache()
+        page.evaluate("""()=>{const digest=crypto.subtle.digest.bind(crypto.subtle);crypto.subtle.digest=async(...args)=>{const result=await digest(...args);const h=document.createElement('div');h.id='rewards-companion-dev';document.body.append(h);return result;};}""")
+        review()
+        assert cache()==before
+        stopped()
+        print("v15.3 Master corrections: fresh visible exact binding, wrong/hidden/duplicate/stale identity, async drift, competing initialization and capture fences PASS",flush=True)
+        print("v15.3 synthetic wizard: pre-submit restriction hold, explicit ready resume, post-submit 429, actual timeout, cancellation, destructive clear refusal, checked intent faults, Companion reader and restart PASS",flush=True)
+        print("v15.3 pending recovery: explicit cancel/verified capture, restart/missing markers, reviewed/mismatch/duplicate/multiple pending, eight storage faults and both lock conflicts PASS",flush=True)
+    finally:
+        browser.close()
