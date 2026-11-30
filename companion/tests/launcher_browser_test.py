@@ -34,7 +34,12 @@ hotfix_bytes=(project.parent/hotfix["path"]).read_bytes()
 assert hashlib.sha256(hotfix_bytes).hexdigest()==hotfix["sha256"]
 assert hashlib.sha1(b"blob "+str(len(hotfix_bytes)).encode()+b"\0"+hotfix_bytes).hexdigest()=="0afb34e55e5a2ad3139e517e7209b6f81f04c43f"
 hotfix_source=hotfix_bytes.decode("utf-8")
-maintenance_successors=[(maintenance,maintenance_source,"maintenance",correction,correction_source,"correction"),(correction,correction_source,"correction",hotfix,hotfix_source,"hotfix")]
+recovery={"version":"15.4","path":"companion/launcher/releases/15.4/Redeem_Prepaid_Rewards_v15.4.js","sha256":"7d81e64f206d88ee6fdfa73628469110a1511027bdb4b1588d9b51a6d544af0f"}
+recovery_bytes=(project.parent/recovery["path"]).read_bytes()
+assert hashlib.sha256(recovery_bytes).hexdigest()==recovery["sha256"]
+assert hashlib.sha1(b"blob "+str(len(recovery_bytes)).encode()+b"\0"+recovery_bytes).hexdigest()=="6db6b3fa8aff53355362d9a3e206534ce6d7cc20"
+recovery_source=recovery_bytes.decode("utf-8")
+maintenance_successors=[(maintenance,maintenance_source,"maintenance",correction,correction_source,"correction"),(correction,correction_source,"correction",hotfix,hotfix_source,"hotfix"),(hotfix,hotfix_source,"hotfix",recovery,recovery_source,"recovery")]
 fixed_sources=[stable_source,maintenance_source,*(case[4] for case in maintenance_successors)]
 manifest=dict(schema=1,stable=stable,dev=entry("dev"))
 # Verify production pins locally; do not execute either real reward script.
@@ -529,4 +534,4 @@ with sync_playwright() as p:
     print("Homepage discoverability PASS",flush=True)
     browser.close()
 faulthandler.cancel_dump_traceback_later()
-print("64 synthetic scenario executions PASS",flush=True)
+print(f"{scenario_count} synthetic scenario executions PASS",flush=True)
