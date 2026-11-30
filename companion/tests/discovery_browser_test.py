@@ -572,12 +572,16 @@ with TemporaryDirectory() as profile, sync_playwright() as p:
             assert not confirm_legacy(t,token)["ok"] and queue_snapshot(page)==before
             page.locator(".codes-container .text").first.evaluate("el=>el.textContent='PIN: 0000'")
             token=prepare(t)
-            # Visibility loss invalidates even a same-document review.
-            other_page=ctx.new_page()
-            other_page.bring_to_front()
-            page.wait_for_function("document.hidden")
-            other_page.close()
-            page.bring_to_front()
+            # Chromium headless does not reliably hide inactive tabs. Inject
+            # the lifecycle transition only in the synthetic content world;
+            # test the real packaged listener and confirm transport.
+            cdp,world=isolated_world(ctx,page)
+            try:
+                fault_in_world(cdp,world,"Object.defineProperty(document,'hidden',{configurable:true,value:true});Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});document.dispatchEvent(new Event('visibilitychange'))")
+                assert not confirm_legacy(t,token)["ok"] and queue_snapshot(page)==before
+            finally:
+                fault_in_world(cdp,world,"delete document.hidden;delete document.visibilityState;document.dispatchEvent(new Event('visibilitychange'))")
+                cdp.detach()
             assert not confirm_legacy(t,token)["ok"] and queue_snapshot(page)==before
             token=prepare(t)
             cdp,world=isolated_world(ctx,page)
