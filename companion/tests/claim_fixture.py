@@ -59,6 +59,7 @@ def exercise_legacy_maintenance(playwright):
     for version in ('15.1','15.2'):
         _exercise_legacy_maintenance(playwright,version)
     _exercise_pending_recovery(playwright)
+    _exercise_v154(playwright)
 
 def _exercise_legacy_maintenance(playwright,version):
     from pathlib import Path
@@ -561,5 +562,205 @@ submit.addEventListener('click',()=>{{window.merchantActions++;document.querySel
         print("v15.3 Master corrections: fresh visible exact binding, wrong/hidden/duplicate/stale identity, async drift, competing initialization and capture fences PASS",flush=True)
         print("v15.3 synthetic wizard: pre-submit restriction hold, explicit ready resume, post-submit 429, actual timeout, cancellation, destructive clear refusal, checked intent faults, Companion reader and restart PASS",flush=True)
         print("v15.3 pending recovery: explicit cancel/verified capture, restart/missing markers, reviewed/mismatch/duplicate/multiple pending, eight storage faults and both lock conflicts PASS",flush=True)
+    finally:
+        browser.close()
+
+
+def _exercise_v154(playwright):
+    """Flag/exclusion compatibility and one bounded pre-submit retry."""
+    from pathlib import Path
+    from hashlib import sha256
+    import subprocess
+    base=Path(__file__).resolve().parents[1]
+    source=base/"maintenance/Redeem_Prepaid_Rewards_v15.4.js"
+    script=source.read_text()
+    print("v15.4 SHA256 "+sha256(source.read_bytes()).hexdigest()+" blob "+subprocess.check_output(["git","hash-object",str(source)],cwd=base).decode().strip(),flush=True)
+    browser=playwright.chromium.launch()
+    try:
+        context=browser.new_context()
+        page=context.new_page()
+        prefix="bs_rewards:"+SLUG+":"
+        entry=URL.rsplit("/",1)[0]+"/v154-entry"
+        html=f"""<!doctype html><body data-slug="{SLUG}"><main class="bcr-redemption"><form id="new_workflow_data"><div class="step step_active"><input class="wizard-serial-number"><button type="button" id="next" disabled>Next</button><input type="email" id="workflow_data_email" hidden><button type="button" name="commit" hidden>Show &amp; Email Code</button><div id="target_errors"></div></div></form></main><script>
+window.merchantActions=0;window.nextActions=0;window.seen=[];window.mode='success';
+const serial=document.querySelector('.wizard-serial-number'),next=document.querySelector('#next'),email=document.querySelector('#workflow_data_email'),submit=document.querySelector('[name=commit]'),errors=document.querySelector('#target_errors');
+serial.addEventListener('input',()=>{{next.disabled=!/^\\d{{30}}$/.test(serial.value)}});
+next.addEventListener('click',()=>{{window.nextActions++;window.seen.push(serial.value);if(window.mode==='timeout')return;if(window.mode==='restriction'){{errors.innerHTML='<div class="form-error-inner">Too many requests</div>';return;}}if(window.mode==='invalid'&&serial.value==='{CODE}'){{errors.innerHTML='<div class="form-error-inner">Invalid barcode</div>';setTimeout(()=>{{errors.innerHTML='';serial.value='';next.disabled=true;}},1800);return;}}if(window.mode==='repeat'||(window.mode==='retry'&&window.nextActions===1)){{next.disabled=true;setTimeout(()=>next.disabled=false,350);return;}}next.hidden=true;serial.readOnly=true;email.hidden=false;submit.hidden=false;}});
+submit.addEventListener('click',()=>{{window.merchantActions++;errors.innerHTML=window.mode==='post-invalid'?'<div class="form-error-inner">Invalid barcode</div>':'<div class="form-error-inner">Too many requests</div>';}});
+</script></body>"""
+        welcome=entry+"?welcome=1"
+        welcome_html=html.replace('<input class="wizard-serial-number"><button type="button" id="next" disabled>Next</button>','<input class="wizard-serial-number" hidden><button type="button" id="next" hidden disabled>Next</button><button type="button" id="greeting">Get My Bonus</button>')
+        welcome_html=welcome_html.replace('</script>',"document.querySelector('#greeting').addEventListener('click',()=>{document.querySelector('#greeting').hidden=true;serial.hidden=false;next.hidden=false;});</script>")
+        def route_fixture(route):
+            if route.request.url==entry: route.fulfill(status=200,content_type="text/html",body=html)
+            elif route.request.url==welcome: route.fulfill(status=200,content_type="text/html",body=welcome_html)
+            elif route.request.url==URL: route.fulfill(status=200,content_type="text/html",body=legacy_capture_fixture(seed=False))
+            else: route.abort()
+        context.route("**/*",route_fixture)
+        def seed(url=entry,pending=True,mode="success"):
+            page.goto(url)
+            page.bring_to_front()
+            page.evaluate("""([p,code,other,pending,mode])=>{localStorage.clear();const q=[{id:'fixture-row',code,state:pending?'pending':'queued',note:'',created:1,updated:1},{id:'next-row',code:other,state:'queued',note:'',created:2,updated:2}];if(pending){q[0].submitted=1;localStorage.setItem(p+'active',JSON.stringify({id:q[0].id,code,phase:'submitted',ts:1}))}localStorage.setItem(p+'queue',JSON.stringify(q));localStorage.setItem(p+'email','fixture@example.invalid');window.mode=mode;}""",[prefix,CODE,OTHER,pending,mode])
+        def cache():
+            return page.evaluate("p=>Object.fromEntries(['giftcards','history','queue','active'].map(n=>[n,localStorage.getItem(p+n)]))",prefix)
+        def load():
+            page.evaluate(script)
+            page.wait_for_function("window.__BS_REWARDS__?.version==='15.4'")
+        def idle(timeout=40000):
+            page.wait_for_function("p=>localStorage.getItem(p+'lock')===null&&document.querySelector('#bsplay').textContent!=='Cancel verification'&&!document.querySelector('#bsplay').classList.contains('running')&&document.querySelector('#bsplay').textContent!=='Stopping…'",arg=prefix,timeout=timeout)
+        def aside(accept=True):
+            page.once("dialog",lambda d:d.accept() if accept else d.dismiss())
+            page.locator("#bsaside").click()
+            idle()
+        seed(welcome)
+        original=cache()
+        load()
+        aside(False)
+        assert cache()==original
+        aside()
+        saved=cache()
+        q=json.loads(saved["queue"])
+        assert q[0]["state"]=="duplicate" and q[0]["v154Flag"]["kind"]=="unknown"
+        assert q[0]["v154Flag"]["row"]==json.loads(original["queue"])[0]
+        assert q[0]["v154Flag"]["active"]==original["active"]
+        assert saved["active"] is None and saved["history"]==original["history"] and saved["giftcards"]==original["giftcards"]
+        assert q[1]==json.loads(original["queue"])[1] and page.evaluate("window.nextActions+window.merchantActions")==0
+        page.goto(welcome)
+        load()
+        assert cache()==saved
+        # Both current and frozen older readers exclude duplicate-state rows on import.
+        for name in ("identity","legacy"):
+            page.evaluate((base/"extension"/"core"/(name+".js")).read_text())
+        plan=page.evaluate("([q,code])=>RewardsLegacy.planQueueImport(q,[],code)",[q,CODE])
+        assert plan["queued"]==0 and plan["duplicates"]==1
+        page.locator("#bsinput").fill(CODE)
+        page.locator("#bsadd").click()
+        assert json.loads(cache()["queue"])[-1]["state"]=="duplicate"
+        page.locator("#bsplay").click()
+        page.wait_for_function("window.merchantActions===1")
+        idle()
+        assert page.evaluate("window.seen")==[OTHER]
+        assert json.loads(cache()["queue"])[0]==q[0]
+        # Later exact linked confirmation can reconcile a set-aside without
+        # selecting the flagged barcode or losing the original intent evidence.
+        page.goto(URL)
+        page.evaluate("([p,data])=>{for(const [k,v] of Object.entries(data)){if(v===null)localStorage.removeItem(p+k);else localStorage.setItem(p+k,v)}}",[prefix,saved])
+        load()
+        page.once("dialog",lambda d:d.accept())
+        page.locator("#bsflagverify").click()
+        idle()
+        assert_captured(page)
+        assert json.loads(cache()["queue"])[0]["v154Flag"]==q[0]["v154Flag"]
+        # Missing submission marker is still unknown, never inferred pre-submit.
+        seed(welcome)
+        page.evaluate("""p=>{const q=JSON.parse(localStorage.getItem(p+'queue'));delete q[0].submitted;localStorage.setItem(p+'queue',JSON.stringify(q));localStorage.removeItem(p+'active');}""",prefix)
+        original=cache()
+        load()
+        aside()
+        row=json.loads(cache()["queue"])[0]
+        assert row["v154Flag"]["kind"]=="unknown" and row["v154Flag"]["row"]==json.loads(original["queue"])[0]
+        assert row["v154Flag"]["active"] is None
+        # Queue-write faults leave original pending bytes unchanged; active removal
+        # fault retains exact evidence in flag plus original active, blocking run.
+        for field in ("queue","active"):
+            for mode in ("throw","ignore"):
+                seed(welcome)
+                load()
+                original=cache()
+                page.evaluate(CAPTURE_FAULT,[field,mode])
+                aside()
+                now=cache()
+                if field=="queue": assert now==original
+                else:
+                    assert now["active"]==original["active"]
+                    assert json.loads(now["queue"])[0]["v154Flag"]["row"]==json.loads(original["queue"])[0]
+                assert page.evaluate("window.nextActions+window.merchantActions")==0
+                page.evaluate("restoreCaptureWrite()")
+                if field=="active":
+                    aside()
+                    assert cache()["active"] is None
+        # No set-aside during global restriction or known competing ownership.
+        for mode in ("restriction","host","lock"):
+            seed(welcome)
+            load()
+            if mode=="restriction": page.evaluate("errors.innerHTML='<div class=\"form-error-inner\">Too many requests</div>'")
+            if mode=="host": page.evaluate("()=>{const h=document.createElement('div');h.id='rewards-companion-dev';document.body.append(h);}")
+            if mode=="lock": page.evaluate("p=>localStorage.setItem(p+'lock',JSON.stringify({tab:'other',ts:1}))",prefix)
+            before=cache()
+            if mode=="lock":
+                page.once("dialog",lambda d:d.accept())
+            page.locator("#bsaside").click()
+            page.wait_for_timeout(200)
+            assert cache()==before
+            assert page.evaluate("window.nextActions+window.merchantActions")==0
+        # Frozen v15, v15.2 and v15.3 actual queue import paths must not select
+        # or recreate the excluded code (no other eligible row in this fixture).
+        for version,old_path in (("15",base.parent/"redeem/Redeem_Prepaid_Rewards_v15.js"),("15.2",base/"maintenance/Redeem_Prepaid_Rewards_v15.2.js"),("15.3",base/"maintenance/Redeem_Prepaid_Rewards_v15.3.js")):
+            page.goto(entry)
+            page.evaluate("([p,row])=>{localStorage.clear();localStorage.setItem(p+'queue',JSON.stringify([row]));}",[prefix,q[0]])
+            page.evaluate(old_path.read_text())
+            page.wait_for_function("p=>localStorage.getItem(p+'lock')===null",arg=prefix)
+            page.locator("#bsinput").fill(CODE)
+            page.locator("#bsadd").click()
+            page.wait_for_function("p=>JSON.parse(localStorage.getItem(p+'queue')).length===2",arg=prefix)
+            assert all(row["state"]=="duplicate" for row in json.loads(cache()["queue"])),version
+            assert json.loads(cache()["queue"])[0]==q[0]
+            assert page.evaluate("window.nextActions+window.merchantActions")==0
+        # An already consumed retry cannot restart after reload, even on explicit resume.
+        seed(entry,False,"success")
+        page.evaluate("""p=>{const rows=JSON.parse(localStorage.getItem(p+'queue'));rows[0].state='processing';rows[0].v154Retry=1;localStorage.setItem(p+'queue',JSON.stringify(rows));localStorage.setItem(p+'active',JSON.stringify({id:rows[0].id,code:rows[0].code,phase:'processing',ts:1}));}""",prefix)
+        before=cache()
+        load()
+        assert cache()==before
+        page.locator("#bsplay").click()
+        page.wait_for_function("window.merchantActions===1")
+        idle()
+        assert page.evaluate("window.seen")==[OTHER]
+        assert json.loads(cache()["queue"])[0]["v154Flag"]["kind"]=="exhausted"
+        # One actual same-context Next retry; repeat is excluded without final action.
+        for mode in ("retry","repeat","invalid","restriction"):
+            seed(entry,False,mode)
+            load()
+            if mode in ("retry","invalid"):
+                page.wait_for_function("window.merchantActions===1",timeout=40000)
+            else: page.wait_for_function("window.nextActions>=1")
+            idle()
+            rows=json.loads(cache()["queue"])
+            if mode=="retry":
+                assert rows[0]["v154Retry"]==1 and page.evaluate("window.seen")==[CODE,CODE]
+                assert rows[0]["state"]=="pending"
+            elif mode=="repeat":
+                assert rows[0]["v154Retry"]==1 and rows[0]["v154Flag"]["kind"]=="repeat"
+                assert page.evaluate("window.seen")==[CODE,CODE] and page.evaluate("window.merchantActions")==0
+            elif mode=="invalid":
+                assert rows[0]["v154Flag"]["kind"]=="invalid" and page.evaluate("window.seen")==[CODE,OTHER]
+            else:
+                assert rows[0]["state"]=="queued" and "v154Retry" not in rows[0] and page.evaluate("window.nextActions")==1
+            before=cache()
+            page.reload()
+            load()
+            assert cache()==before
+            assert page.evaluate("window.nextActions+window.merchantActions")==0
+        # A bare pre-submit timeout is not evidence of restored readiness;
+        # post-final invalid text is never a definitive non-redemption result.
+        for mode in ("timeout","post-invalid"):
+            seed(entry,False,mode)
+            load()
+            page.wait_for_function("window.nextActions===1")
+            idle()
+            row=json.loads(cache()["queue"])[0]
+            assert "v154Retry" not in row and "v154Flag" not in row
+            assert row["state"]==("pending" if mode=="post-invalid" else "processing")
+            assert page.evaluate("window.merchantActions")==int(mode=="post-invalid")
+        # Failed retry-budget write must prevent the second Next action.
+        for mode in ("throw","ignore"):
+            seed(entry,False,"retry")
+            page.evaluate("""([p,mode])=>{const set=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k===p+'queue'&&JSON.parse(v).some(r=>r.v154Retry===1)){if(mode==='throw')throw Error('synthetic retry budget fault');return;}return set.call(this,k,v);}}""",[prefix,mode])
+            load()
+            page.wait_for_function("window.nextActions===1")
+            idle()
+            assert page.evaluate("window.nextActions===1&&window.merchantActions===0")
+            assert "v154Retry" not in json.loads(cache()["queue"])[0]
+        print("v15.4: welcome unknown exclusion, exact evidence, continued other item, reimport, checked flags, competing/restriction, bounded pre-final retry/flag and restart PASS",flush=True)
     finally:
         browser.close()
