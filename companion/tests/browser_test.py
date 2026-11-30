@@ -3,6 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from playwright.sync_api import sync_playwright, expect
 from claim_fixture import exercise_legacy_maintenance
+from p0_classifier_fixture import exercise_p0_classifier
 
 root = Path(__file__).resolve().parents[1] / "extension"
 with TemporaryDirectory() as profile, sync_playwright() as p:
@@ -103,3 +104,4 @@ with TemporaryDirectory() as profile, sync_playwright() as p:
     finally:
         ctx.close()
     exercise_legacy_maintenance(p)
+    exercise_p0_classifier(p)
