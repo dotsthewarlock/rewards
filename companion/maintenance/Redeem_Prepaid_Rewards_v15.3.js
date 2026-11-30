@@ -1668,7 +1668,7 @@
         PAGE.slug()!==currentSlug||PAGE.root()!==root||PAGE.form()!==form||PAGE.serial()!==serial||
         $$('.bcr-redemption').length!==1||$$('form#new_workflow_data',root).length!==1||
         $$('.wizard-serial-number',form).length!==1||$$('.step_active',form).length!==1||
-        !step||!form.contains(step)||!successVisible(step)||!successVisible(serial)||!form.contains(serial)||DOM.done()) return false;
+        !step||!form.contains(step)||!successVisible(step)||!successVisible(serial)||!step.contains(serial)||DOM.codeInput()!==serial||DOM.done()) return false;
     if (binding.bound||exact) return binding.bound&&serial.value===code;
     return serial.value===''&&editable(serial)&&DOM.codeInput()===serial&&DOM.activeStep()?.contains(serial)&&!DOM.email()&&!DOM.submit()&&!DOM.greeting();
   }
@@ -1983,7 +1983,7 @@
               return false;
             }
             const pre = DOM.signature();
-            if (!DOM.click(next,()=>identity(true))) {
+            if (!DOM.click(next,()=>identity(true)&&(!binding||DOM.next()===next))) {
               await sleep(CFG.pollMs);
               continue;
             }

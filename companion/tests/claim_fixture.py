@@ -428,7 +428,7 @@ const form=document.querySelector('form'),serial=form.querySelector('.wizard-ser
 for(const name of ['input','change','keydown','keypress','keyup','mousedown','click'])form.addEventListener(name,()=>window.events++);
 serial.addEventListener('input',()=>{{next.disabled=!/^\\d{{30}}$/.test(serial.value)}});
 next.addEventListener('click',()=>{{next.hidden=true;serial.readOnly=true;email.hidden=false;submit.hidden=false;}});
-email.addEventListener('input',()=>{{if(window.mode==='drift')serial.value='000000000000000000000000000001';if(window.mode==='hide')serial.hidden=true;if(window.mode==='replace')serial.replaceWith(serial.cloneNode(true));if(window.mode==='host'){{const h=document.createElement('div');h.id='rewards-companion-dev';document.body.append(h);}}if(window.mode==='late')setTimeout(()=>serial.value='000000000000000000000000000001',50);}});
+email.addEventListener('input',()=>{{if(window.mode==='drift')serial.value='000000000000000000000000000001';if(window.mode==='hide')serial.hidden=true;if(window.mode==='replace')serial.replaceWith(serial.cloneNode(true));if(window.mode==='inactive'){{const prior=document.createElement('div');prior.className='step';form.prepend(prior);prior.append(serial);}}if(window.mode==='host'){{const h=document.createElement('div');h.id='rewards-companion-dev';document.body.append(h);}}if(window.mode==='late')setTimeout(()=>serial.value='000000000000000000000000000001',50);}});
 submit.addEventListener('mousedown',()=>{{if(window.mode==='mousedown')serial.value='000000000000000000000000000001';}});
 submit.addEventListener('click',()=>{{window.merchantActions++;document.querySelector('#target_errors').innerHTML='<div class="form-error-inner">Too many requests (429)</div>';}});
 </script></body>"""
@@ -465,7 +465,7 @@ submit.addEventListener('click',()=>{{window.merchantActions++;document.querySel
         # Restore the original held queue and preference for the remaining cases.
         page.evaluate("p=>{localStorage.removeItem(p+'clipboard');localStorage.setItem(p+'email','fixture@example.invalid');}",prefix)
         # Loss of exact visible identity during the wizard, including asynchronous delay.
-        for mode in ("drift","hide","replace","late","host","mousedown"):
+        for mode in ("drift","hide","replace","inactive","late","host","mousedown"):
             page.goto(fresh)
             page.evaluate("([p,data,mode])=>{for(const [k,v] of Object.entries(data)){if(v===null)localStorage.removeItem(p+k);else localStorage.setItem(p+k,v)}window.mode=mode}",[prefix,after,mode])
             load()
