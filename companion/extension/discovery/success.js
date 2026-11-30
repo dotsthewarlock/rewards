@@ -124,8 +124,8 @@
       const observed=readSuccess(doc,attempt.code);
       if(!observed.ok)return fail('reconciliation-blocked');
       const fingerprint=JSON.stringify(observed.card);
-      const current=()=>{
-        if(!contextValid()||doc.location.href!==url||storage.getItem(activeKey)!==activeRaw)return false;
+      const current=(_target,completed=false)=>{
+        if(!contextValid()||doc.location.href!==url||(!completed&&storage.getItem(activeKey)!==activeRaw))return false;
         const now=D.identity(doc);
         if(now?.status!=='recognized'||now.stage!=='success'||now.root!==id.root||
           now.origin!==target.origin||now.campaign!==target.campaign)return false;
@@ -137,5 +137,32 @@
       return await T.reconcileSuccess(storage,locks,target,attemptId,observed.card,current);
     }catch{return fail('reconciliation-blocked');}
   }
-  globalThis.RewardsSuccess=Object.freeze({readSuccess,reconcileVisible});
+  function prepareLegacyCapture(doc,storage,locks,target,contextValid){
+    const T=globalThis.RewardsTransactions;
+    try{
+      const id=D.identity(doc),url=doc.location.href;
+      if(!target||!contextValid()||id?.status!=='recognized'||id.stage!=='success'||id.origin!==target.origin||id.campaign!==target.campaign)return fail('reconciliation-blocked');
+      const selection=T.legacySnapshot(storage,target.campaign);
+      if(!selection)return fail('reconciliation-blocked');
+      const observed=readSuccess(doc,selection.intent.code);
+      if(!observed.ok)return fail('reconciliation-blocked');
+      const fingerprint=JSON.stringify(observed.card),token=crypto.randomUUID(),expires=Date.now()+60000;
+      let consumed=false,invalid=false;
+      const invalidate=()=>{invalid=true;};
+      const current=()=>{
+        if(invalid||Date.now()>=expires||!contextValid()||doc.location.href!==url)return false;
+        const now=D.identity(doc);
+        if(now?.status!=='recognized'||now.stage!=='success'||now.root!==id.root||now.origin!==target.origin||now.campaign!==target.campaign)return false;
+        const fresh=readSuccess(doc,selection.intent.code);
+        return fresh.ok&&JSON.stringify(fresh.card)===fingerprint;
+      };
+      return {ok:true,review:{token,last4:selection.intent.code.slice(-4)},cancel:invalidate,confirm:async()=>{
+        if(consumed)return fail('reconciliation-blocked');
+        consumed=true;
+        if(!current()||!L.unchanged(storage,target.campaign,selection.raw))return fail('reconciliation-blocked');
+        return T.reconcileLegacy(storage,locks,target,selection,observed.card,current);
+      }};
+    }catch{return fail('reconciliation-blocked');}
+  }
+  globalThis.RewardsSuccess=Object.freeze({readSuccess,reconcileVisible,prepareLegacyCapture});
 })();

@@ -13,7 +13,7 @@ const marker=root.querySelector('header[data-build-commit]');
 const version=marker?.dataset.buildVersion,commit=marker?.dataset.buildCommit;
 const build=/^\d+\.\d+\.\d+$/.test(version||'')&&/^[a-f0-9]{40}$/.test(commit||'')?
   Object.freeze({version,commit,distribution:recording?'Chrome extension':'Bookmarklet'}):null;
-let screen='queue',state=null,serial=0,draft='',preview=null,page=0,historyPage=0,rewardPage=0,browseTab='cards',browseSearch='',inputVersion=0,emailDraft='',editing=false,reviewed=null,removal=null,removalEpoch=0;
+let screen='queue',state=null,serial=0,draft='',preview=null,page=0,historyPage=0,rewardPage=0,browseTab='cards',browseSearch='',inputVersion=0,emailDraft='',editing=false,reviewed=null,removal=null,removalEpoch=0,legacyReview=null,legacyEpoch=0;
 let catalog=null,catalogBusy=false,catalogError=false,diagnosticBusy=false;
 let revealedReward=null,revealEpoch=0,revealTimer=null;
 function hideReward(){revealEpoch++;clearTimeout(revealTimer);revealTimer=null;const shown=!!revealedReward;revealedReward=null;return shown;}
@@ -37,6 +37,10 @@ function discardReview(){
 }
 function cancelRemovalReview(old){
  if(old)Promise.resolve(request('editCache',{target:old.target,edit:'cancelRemoval',value:{token:old.token}})).catch(()=>{});
+}
+function discardLegacy(){
+ legacyEpoch++;const old=legacyReview;legacyReview=null;
+ if(old)Promise.resolve(request('cancelLegacyCapture',{target:old.target,token:old.token})).catch(()=>{});
 }
 function discardRemoval(){
  removalEpoch++;const old=removal;removal=null;cancelRemovalReview(old);
@@ -66,7 +70,7 @@ function render(){
  const r=state?.report,cp=campaignById(r?.campaign);
  $('context').innerHTML='<section class="surface"><strong>'+esc(cp?.name||'No recognized campaign')+'</strong><p>'+esc(r? r.status+' · '+r.stage : state?.ok===false?'Connection unavailable':'Open a supported merchant tab')+'</p></section>';
  $('navigation').innerHTML=['queue','rewards','campaigns','settings'].map(x=>button(x[0].toUpperCase()+x.slice(1),'navigate',{extra:'data-value="'+x+'" '+(screen===x?'aria-current="page"':'')})).join('');
- const body=screen==='queue'?workspaceQueueView({state,cp,draft,preview,page,editing,reviewed,removal}):
+ const body=screen==='queue'?workspaceQueueView({state,cp,draft,preview,page,editing,reviewed,removal,legacyReview}):
    screen==='rewards'?workspaceRewardsView({state,browseTab,browseSearch,rewardPage,historyPage,revealedReward}):
    screen==='campaigns'?workspaceCampaignsView({cp,recording,catalog,catalogBusy,catalogError}):
    workspaceSettingsView({state,emailDraft,editing,recording,build,diagnosticBusy});
@@ -81,13 +85,13 @@ function render(){
 async function refresh(){
  if(hideReward())render();
  const n=++serial;
- try{const s=await request('inspect');if(n!==serial||!alive())return;if(reviewed&&(!sameTarget(reviewed.target,s?.target)||JSON.stringify(state?.report)!==JSON.stringify(s?.report)||JSON.stringify(state?.details)!==JSON.stringify(s?.details)||s?.summary?.unresolved))discardReview();if(removal&&(!sameTarget(removal.target,s?.target)||removal.snapshot!==s?.details?.queueSnapshot||s?.summary?.unresolved))discardRemoval();if(!sameTarget(state?.target,s?.target)){draft='';emailDraft='';preview=null;page=0;historyPage=0;rewardPage=0;browseSearch='';inputVersion++;}else if(JSON.stringify(state?.details)!==JSON.stringify(s?.details))preview=null;state=s;}
- catch{if(n!==serial||!alive())return;discardReview();discardRemoval();state={ok:false};draft='';emailDraft='';preview=null;inputVersion++;}
+ try{const s=await request('inspect');if(n!==serial||!alive())return;if(reviewed&&(!sameTarget(reviewed.target,s?.target)||JSON.stringify(state?.report)!==JSON.stringify(s?.report)||JSON.stringify(state?.details)!==JSON.stringify(s?.details)||s?.summary?.unresolved))discardReview();if(legacyReview&&(!sameTarget(legacyReview.target,s?.target)||s?.recovery?.kind!=='legacy'||legacyReview.last4!==s?.recovery?.last4))discardLegacy();if(removal&&(!sameTarget(removal.target,s?.target)||removal.snapshot!==s?.details?.queueSnapshot||s?.summary?.unresolved))discardRemoval();if(!sameTarget(state?.target,s?.target)){draft='';emailDraft='';preview=null;page=0;historyPage=0;rewardPage=0;browseSearch='';inputVersion++;}else if(JSON.stringify(state?.details)!==JSON.stringify(s?.details))preview=null;state=s;}
+ catch{if(n!==serial||!alive())return;discardReview();discardRemoval();discardLegacy();state={ok:false};draft='';emailDraft='';preview=null;inputVersion++;}
  render();
 }
 async function edit(op,value){
  if(editing||!state?.target||state.summary?.unresolved)return;
- discardReview();discardRemoval();
+ discardReview();discardRemoval();discardLegacy();
  const selected=state.target,version=inputVersion;
  editing=true;render();
  let result;
@@ -104,9 +108,9 @@ async function edit(op,value){
 }
 root.addEventListener('click',async e=>{
  const target=e.target.closest('[data-action]');if(!target||target.disabled)return;
- if(target.dataset.action==='navigate'){hideReward();discardReview();discardRemoval();screen=target.dataset.value;render();$('workspace').focus();if(screen==='campaigns')await loadCatalog();}
+ if(target.dataset.action==='navigate'){hideReward();discardReview();discardRemoval();discardLegacy();screen=target.dataset.value;render();$('workspace').focus();if(screen==='campaigns')await loadCatalog();}
  if(target.dataset.action==='refreshCatalog'&&e.isTrusted&&screen==='campaigns')await loadCatalog(true);
- if(target.dataset.action==='refresh'){discardReview();discardRemoval();await refresh();}
+ if(target.dataset.action==='refresh'){discardReview();discardRemoval();discardLegacy();await refresh();}
  if(target.dataset.action==='queuePage'){page=Number(target.dataset.value);render();$('workspace').focus();}
  if(target.dataset.action==='historyPage'){historyPage=Number(target.dataset.value);render();$('workspace').focus();}
  if(target.dataset.action==='rewardPage'){hideReward();rewardPage=Number(target.dataset.value);render();$('workspace').focus();}
@@ -185,6 +189,35 @@ root.addEventListener('click',async e=>{
    if(!alive())return;
    await refresh();if(!alive())return;
    $('announcement').textContent=result?.ok&&result.status==='pending'?'Submission attempted. Await a verified merchant outcome; do not replay.':'Submission not confirmed. Inspect the merchant page and queue before any new authorization; do not retry an unresolved claim.';
+   return;
+ }
+ if(target.dataset.action==='prepareLegacyCapture'){
+   if(!e.isTrusted||editing||legacyReview||screen!=='queue'||!state?.target||state.recovery?.kind!=='legacy')return;
+   const selected=state.target,n=serial,epoch=++legacyEpoch;
+   editing=true;render();
+   let result;try{result=await request('prepareLegacyCapture',{target:selected});}catch{}
+   editing=false;
+   if(!alive()||document.hidden||n!==serial||epoch!==legacyEpoch||screen!=='queue'||!sameTarget(selected,state?.target)){
+     if(result?.ok)Promise.resolve(request('cancelLegacyCapture',{target:selected,token:result.review.token})).catch(()=>{});
+     if(alive())render();return;
+   }
+   if(result?.ok)legacyReview={...result.review,target:selected};
+   render();$('workspace').focus({preventScroll:true});
+   $('announcement').textContent=result?.ok?'Review the masked legacy entry and visible confirmation before capture.':'Exact legacy confirmation could not be verified. Keep the unresolved state.';
+   return;
+ }
+ if(target.dataset.action==='cancelLegacyCapture'){
+   if(!e.isTrusted||editing||!legacyReview)return;
+   discardLegacy();render();$('workspace').focus({preventScroll:true});$('announcement').textContent='Capture review cancelled. No records changed.';return;
+ }
+ if(target.dataset.action==='confirmLegacyCapture'){
+   if(!e.isTrusted||editing||!legacyReview||screen!=='queue'||!sameTarget(legacyReview.target,state?.target))return;
+   const selected=legacyReview;legacyReview=null;editing=true;render();
+   let result;try{result=await request('confirmLegacyCapture',{target:selected.target,token:selected.token,confirmed:true});}catch{}
+   editing=false;if(!alive())return;
+   await refresh();if(!alive())return;
+   $('workspace').focus({preventScroll:true});
+   $('announcement').textContent=result?.ok&&result.status==='complete'?'Matching legacy reward captured. No further claim started.':'Capture not confirmed. Inspect retained records and confirmation; do not retry the claim.';
    return;
  }
  if(target.dataset.action==='reconcileSuccess'){
@@ -298,9 +331,9 @@ root.addEventListener('input',e=>{
  const add=root.querySelector('[data-action="addQueue"]');if(add)add.disabled=editing||!!state?.summary?.unresolved||!draft.trim();
 });
 root.addEventListener('change',async e=>{if(e.target.id==='finalConfirmed'){if(reviewed&&e.isTrusted){reviewed.confirmed=e.target.checked;const submit=root.querySelector('[data-action="authorizeFinal"]');if(submit)submit.disabled=editing||!reviewed.confirmed;}return;}if(e.target.id==='clipboardPreference'){await edit('saveClipboard',e.target.checked);return;}if(e.target.id==='diagnosticsEnabled'){if(!e.isTrusted||diagnosticBusy||!recording)return;const enabled=e.target.checked;diagnosticBusy=true;render();let result;try{result=await request('setDiagnostics',{enabled});}catch{}diagnosticBusy=false;if(!alive())return;await refresh();if(!alive())return;const verified=result?.ok&&result.enabled===enabled&&state?.diagnostics?.enabled===enabled;$('announcement').textContent=verified?('Recording '+(enabled?'on':'off')+' — preference saved and verified.'+(enabled?(result.capture==='recorded'?' Current evidence saved and verified.':result.capture?' Initial capture not confirmed. '+diagnosticMessage(result.capture):' No initial capture confirmed; use manual capture on the merchant tab.'):' Earlier evidence retained.')):diagnosticMessage('diagnostics-preference-unverified');}});
-const visibility=()=>{if(document.hidden){const hadRemoval=!!removal;discardRemoval();if((hideReward()||hadRemoval)&&alive())render();}};
+const visibility=()=>{if(document.hidden){const hadRemoval=!!removal||!!legacyReview;discardRemoval();discardLegacy();if((hideReward()||hadRemoval)&&alive())render();}};
 document.addEventListener('visibilitychange',visibility);
-root.host?.addEventListener('rewards-companion-close',()=>{hideReward();discardRemoval();document.removeEventListener('visibilitychange',visibility);},{once:true});
+root.host?.addEventListener('rewards-companion-close',()=>{hideReward();discardRemoval();discardLegacy();document.removeEventListener('visibilitychange',visibility);},{once:true});
 render();refresh();
 return {refresh};
 }

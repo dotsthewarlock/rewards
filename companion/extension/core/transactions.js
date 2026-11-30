@@ -85,17 +85,44 @@
     if(!a||a.schema!==schema||a.phase!=='submitted'||!validReview(a.attempt)||a.id!==a.attempt.queueId||a.code!==a.attempt.code)return null;
     return a.attempt;
   }
+  // Legacy intent is never converted into a reviewed submission.
+  function legacyIntent(raw,queue){
+    const a=JSON.parse(raw.active||'null');
+    if(!a||Object.keys(a).length!==4||!['id','code','phase','ts'].every(k=>Object.hasOwn(a,k))||
+       !bounded(a.id,128)||!L.barcode(a.code)||a.phase!=='submitted'||!Number.isSafeInteger(a.ts)||a.ts<=0||occupied(raw.lock))return null;
+    const matches=queue.filter(row=>row.id===a.id||row.code===a.code);
+    if(matches.length!==1||matches[0].id!==a.id||matches[0].code!==a.code||!['pending','complete'].includes(matches[0].state)||
+       !Number.isSafeInteger(matches[0].submitted)||matches[0].submitted<=0||
+       queue.some(row=>row!==matches[0]&&['pending','processing'].includes(row.state)))return null;
+    return {queueId:a.id,code:a.code};
+  }
+  function legacySnapshot(storage,slug){
+    try{const {raw,queue}=cache(storage,slug),intent=legacyIntent(raw,queue);return intent?{raw,intent}:null;}
+    catch{return null;}
+  }
+  const validLegacyCard=(card,r)=>!!card&&card.sourceRedemptionCode===r.code&&bounded(card.cardMerchant)&&money(card.valueRecent)&&
+    bounded(card.gcNumber,512)&&bounded(card.gcPin,128);
   // A masked selection for the foreground workspace only, not diagnostics.
   function pendingSelection(storage,slug){
     try{
       const r=activeAttempt({active:storage.getItem(L.key(slug,'active'))});
-      return r?.campaign===slug?{attemptId:r.attemptId,last4:r.code.slice(-4)}:null;
+      if(r?.campaign===slug)return {attemptId:r.attemptId,last4:r.code.slice(-4)};
+      const legacy=legacySnapshot(storage,slug);
+      return legacy?{kind:'legacy',last4:legacy.intent.code.slice(-4)}:null;
     }catch{return null;}
   }
   // Explicit reconciliation of a visible, exact linked success. Recovery is
   // idempotent: gift -> history -> queue -> clear intent; never navigate.
   async function reconcileSuccess(storage,locks,target,attemptId,card,contextValid){
-    if(!target||!D.allowedOrigin(target.origin)||D.origins[target.origin]!==target.campaign||!uuid(target.documentToken)||!uuid(attemptId)||typeof contextValid!=='function')return fail('invalid-target');
+    if(!uuid(attemptId))return fail('invalid-target');
+    return capture(storage,locks,target,attemptId,card,contextValid,null);
+  }
+  async function reconcileLegacy(storage,locks,target,selection,card,contextValid){
+    if(!selection?.raw||!selection?.intent)return fail('invalid-target');
+    return capture(storage,locks,target,null,card,contextValid,selection);
+  }
+  async function capture(storage,locks,target,attemptId,card,contextValid,legacy){
+    if(!target||!D.allowedOrigin(target.origin)||D.origins[target.origin]!==target.campaign||!uuid(target.documentToken)||typeof contextValid!=='function')return fail('invalid-target');
     const t=Object.freeze({origin:target.origin,campaign:target.campaign,documentToken:target.documentToken,attemptId});
     const observed=Object.freeze({cardMerchant:card?.cardMerchant,valueRecent:card?.valueRecent,gcNumber:card?.gcNumber,gcPin:card?.gcPin,sourceRedemptionCode:card?.sourceRedemptionCode});
     return owned(locks,async()=>{
@@ -103,18 +130,37 @@
       try{
         if(contextValid(t)!==true)return fail('context-changed');
         const {raw,queue,history,gifts}=cache(storage,t.campaign);
-        const r=activeAttempt(raw);
-        if(!r||r.attemptId!==attemptId||r.origin!==t.origin||r.campaign!==t.campaign||occupied(raw.lock))return fail('unresolved');
-        if(!validCard(observed,r))return fail('reward-mismatch');
+        let r;
+        if(legacy){
+          const intent=legacyIntent(raw,queue);
+          if(!intent||!names.every(n=>raw[n]===legacy.raw[n])||intent.code!==legacy.intent.code||intent.queueId!==legacy.intent.queueId)return fail('unresolved');
+          r={...intent,campaign:t.campaign};
+        }else{
+          r=activeAttempt(raw);
+          if(!r||r.attemptId!==attemptId||r.origin!==t.origin||r.campaign!==t.campaign||occupied(raw.lock))return fail('unresolved');
+        }
+        if(!(legacy?validLegacyCard(observed,r):validCard(observed,r)))return fail('reward-mismatch');
+        const matchesCard=row=>legacy?validLegacyCard(row,r)&&['cardMerchant','valueRecent','gcNumber','gcPin'].every(k=>row[k]===observed[k]):validCard(row,r);
         const matches=queue.filter(row=>row.id===r.queueId);
         if(matches.length!==1||matches[0].code!==r.code||!['pending','complete'].includes(matches[0].state)||
           queue.some(row=>row.id!==r.queueId&&['pending','processing'].includes(row.state)))return fail('queue-conflict');
         const k=giftKey(observed),sameGift=gifts.filter(row=>giftKey(row)===k),sameSource=gifts.filter(row=>row.sourceRedemptionCode===r.code);
         if(gifts.some(row=>row.key===k&&giftKey(row)!==k))return fail('reward-conflict');
-        if(sameGift.length>1||sameSource.length>1||sameGift.some(row=>!validCard(row,r)||(row.key&&row.key!==k)||row.slug!==r.campaign)||sameSource.some(row=>giftKey(row)!==k))return fail('reward-conflict');
+        if(sameGift.length>1||sameSource.length>1||sameGift.some(row=>!matchesCard(row)||(row.key&&row.key!==k)||row.slug!==r.campaign)||sameSource.some(row=>giftKey(row)!==k))return fail('reward-conflict');
         const {hash,rows:matchedHistory}=await L.historyMatches(history,r.code);
         if(matchedHistory.length>1||matchedHistory.some(row=>row.giftKey!==k||(row.code&&row.code!==r.code))||
           history.some(row=>row.giftKey===k&&!matchedHistory.includes(row)))return fail('history-conflict');
+        if(legacy){
+          // A hash-only row is corroboration, not source identity. Reject
+          // conflicting supplied hashes and unverifiable SHA-only history.
+          if(history.some(row=>typeof row.h==='string'&&/^[a-f0-9]{64}$/.test(row.h))&&!/^[a-f0-9]{64}$/.test(hash))return fail('history-conflict');
+          for(const row of matchedHistory){
+            if(Object.hasOwn(row,'code')&&row.code!==r.code)return fail('history-conflict');
+            if(Object.hasOwn(row,'h')&&!(await L.historyMatches([{h:row.h}],r.code)).rows.length)return fail('history-conflict');
+            if(Object.hasOwn(row,'last4')&&row.last4!==r.code.slice(-4))return fail('history-conflict');
+            if(!Object.hasOwn(row,'code')&&(!sameGift.length||sameGift[0].key!==k))return fail('history-conflict');
+          }
+        }
         if(matches[0].state==='complete'&&(!sameGift.length||!matchedHistory.length))return fail('queue-conflict');
         if((!sameGift.length&&gifts.length>=999)||(!matchedHistory.length&&history.length>=999))return fail('capacity');
          if(!current(storage,t.campaign,raw,contextValid,t))return fail('context-changed');
@@ -127,9 +173,10 @@
         if(!matchedHistory.length)write('history',[...history,{h:hash,code:r.code,last4:r.code.slice(-4),ts,giftKey:k}]);
         if(matches[0].state!=='complete')write('queue',queue.map(row=>row.id===r.queueId?{...row,state:'complete',note:'Verified reward captured',updated:ts}:row));
         write('active',null);
+        if(contextValid(t,true)!==true||!L.unchanged(storage,t.campaign,raw))return fail('capture-unknown');
         return {ok:true,status:'complete'};
       }catch{return fail(attempted?'capture-unknown':'unreadable-cache');}
     });
   }
-  globalThis.RewardsTransactions=Object.freeze({validReview,exactReview,startAttempt,reconcileSuccess,pendingSelection});
+  globalThis.RewardsTransactions=Object.freeze({validReview,exactReview,startAttempt,reconcileSuccess,reconcileLegacy,legacySnapshot,pendingSelection});
 })();

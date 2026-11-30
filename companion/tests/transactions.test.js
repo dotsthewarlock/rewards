@@ -146,3 +146,75 @@ test('reverse history gift link to a different source blocks capture before writ
  assert.equal((await reconcile(s)).reason,'history-conflict');
  assert.deepEqual([...s.map],before);
 });
+
+function legacyStore(){
+ const s=store(),rows=read(s,'queue');
+ rows[0]={...rows[0],state:'pending',submitted:11};
+ s.map.set(key('queue'),JSON.stringify(rows));
+ s.map.set(key('active'),JSON.stringify({id:'row-1',code,phase:'submitted',ts:12}));
+ return s;
+}
+const captureLegacy=(s,c=card,ctx=()=>true,owner=lock,selection=T.legacySnapshot(s,slug))=>T.reconcileLegacy(s,owner,target,selection,c,ctx);
+test('legacy exact linked capture is distinct from reviewed intent, preserves strings and unrelated queue',async()=>{
+ const s=legacyStore();
+ assert.deepEqual(T.pendingSelection(s,slug),{kind:'legacy',last4:code.slice(-4)});
+ assert.equal((await reconcile(s)).ok,false);
+ assert.equal((await start(s,()=>{throw Error('must not invoke')})).reason,'unresolved');
+ assert.deepEqual(await captureLegacy(s),{ok:true,status:'complete'});
+ assert.equal(read(s,'giftcards')[0].gcNumber,card.gcNumber);assert.equal(read(s,'giftcards')[0].gcPin,card.gcPin);
+ assert.equal(read(s,'queue')[1].state,'queued');assert.equal(read(s,'active'),null);
+ assert.equal((await captureLegacy(s)).ok,false);
+});
+test('legacy identity, exact snapshot, competing owner and locks fail closed',async()=>{
+ for(const mutate of [
+  s=>s.map.set(key('active'),JSON.stringify({id:'row-1',code,phase:'processing',ts:12})),
+  s=>s.map.set(key('active'),JSON.stringify({id:'row-1',code,phase:'submitted',ts:12,schema:'unknown'})),
+  s=>s.map.set(key('lock'),'garbage'),
+  s=>s.map.set(key('queue'),JSON.stringify([...read(s,'queue'),{id:'another',code,state:'queued'}])),
+  s=>s.map.set(key('queue'),JSON.stringify([...read(s,'queue'),{id:'row-1',code:other,state:'queued'}])),
+  s=>s.map.set(key('queue'),JSON.stringify(read(s,'queue').map((r,i)=>i?{...r,state:'processing'}:r))),
+  s=>s.map.set(key('active'),JSON.stringify({id:'wrong',code,phase:'submitted',ts:12}))
+ ]){
+  const s=legacyStore();mutate(s);const before=[...s.map];
+  assert.equal((await captureLegacy(s)).ok,false);assert.deepEqual([...s.map],before);
+ }
+ const s=legacyStore(),selection=T.legacySnapshot(s,slug);
+ s.map.set(key('email'),'changed@example.invalid');const before=[...s.map];
+ assert.equal((await captureLegacy(s,card,()=>true,lock,selection)).ok,false);
+ assert.equal((await captureLegacy(s,{...card,sourceRedemptionCode:other})).ok,false);
+ assert.equal((await captureLegacy(s,card,()=>true,{request:async(n,o,f)=>f(null)})).reason,'busy');
+ assert.deepEqual([...s.map],before);
+});
+test('legacy all four thrown and ignored writes retain active and support fresh exact partial recovery',async()=>{
+ for(const field of ['giftcards','history','queue','active'])for(const mode of ['throw','ignore']){
+  const s=legacyStore(),set=s.setItem.bind(s),remove=s.removeItem.bind(s);
+  const fault=()=>{if(mode==='throw')throw Error('quota');};
+  s.setItem=(k,v)=>k===key(field)?fault():set(k,v);
+  s.removeItem=k=>k===key(field)?fault():remove(k);
+  assert.equal((await captureLegacy(s)).reason,'capture-unknown');assert.ok(read(s,'active'));
+  s.setItem=set;s.removeItem=remove;
+  assert.deepEqual(await captureLegacy(s),{ok:true,status:'complete'});
+  assert.equal(read(s,'giftcards').length,1);assert.equal(read(s,'history').length,1);
+  assert.equal(read(s,'queue')[1].state,'queued');assert.equal(read(s,'active'),null);
+ }
+});
+test('legacy hash-only history requires exact corroborating gift and rejects conflicting hash or source',async()=>{
+ const k='000012345678|0000',h=await L.historyHash(code);
+ for(const mode of ['unlinked','corroborated','conflicting-hash','conflicting-code']){
+  const s=legacyStore();
+  const row={h,giftKey:k,last4:code.slice(-4)};
+  if(mode!=='unlinked')s.map.set(key('giftcards'),JSON.stringify([{...card,slug,key:k}]));
+  if(mode==='conflicting-hash'){row.code=code;row.h='wrong';}
+  if(mode==='conflicting-code')row.code=other;
+  s.map.set(key('history'),JSON.stringify([row]));
+  const before=[...s.map],result=await captureLegacy(s);
+  if(mode==='corroborated'){assert.equal(result.ok,true);assert.equal(read(s,'history').length,1);}
+  else{assert.equal(result.ok,false);assert.deepEqual([...s.map],before);}
+ }
+});
+test('post-clear changed context reports uncertainty without re-enabling capture',async()=>{
+ const s=legacyStore();
+ assert.equal((await captureLegacy(s,card,(_t,completed)=>!completed)).reason,'capture-unknown');
+ assert.equal(read(s,'active'),null);assert.equal(read(s,'queue')[0].state,'complete');
+ assert.equal((await captureLegacy(s)).ok,false);
+});
