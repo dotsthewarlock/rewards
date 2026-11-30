@@ -70,6 +70,7 @@ async function record(report,reason='structure-change'){
 }
 const uuid=value=>typeof value==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value);
 function recoverySelection(value){
+  if(value?.kind==='legacy'&&Object.keys(value).length===2&&/^\d{4}$/.test(value.last4)&&typeof value.last4==='string')return {kind:'legacy',last4:value.last4};
   return value&&Object.keys(value).length===2&&uuid(value.attemptId)&&typeof value.last4==='string'&&/^\d{4}$/.test(value.last4)?{attemptId:value.attemptId,last4:value.last4}:null;
 }
 async function inspectTab(tabId){
@@ -118,6 +119,18 @@ const editTab=(target,op,value)=>L.validEdit(op,value)?scopedOperation(target,W.
 const reconcileTab=(target,attemptId)=>uuid(attemptId)?scopedOperation(target,W.contentType('reconcileSuccess'),{attemptId},result=>
   result?.ok===true&&result.status==='complete'?{ok:true,status:'complete'}:
   result?.ok===false?{ok:false,reason:'reconciliation-blocked'}:null,true):{ok:false,reason:'invalid-target'};
+const legacyCaptureTab=(target,op,token,confirmed)=>{
+  if(op==='prepareLegacyCapture')return scopedOperation(target,W.contentType(op),{},r=>{
+    if(r?.ok===false)return {ok:false,reason:'reconciliation-blocked'};
+    const v=r?.review;
+    return r?.ok===true&&v&&Object.keys(v).length===2&&uuid(v.token)&&typeof v.last4==='string'&&/^\d{4}$/.test(v.last4)?{ok:true,review:{token:v.token,last4:v.last4}}:null;
+  });
+  if(!uuid(token))return {ok:false,reason:'invalid-target'};
+  if(op==='cancelLegacyCapture')return scopedOperation(target,W.contentType(op),{token},r=>r?.ok===true?{ok:true}:null);
+  if(confirmed!==true)return {ok:false,reason:'reconciliation-blocked'};
+  return scopedOperation(target,W.contentType(op),{token,confirmed:true},r=>r?.ok===true&&r.status==='complete'?{ok:true,status:'complete'}:
+    r?.ok===false?(r.reason==='capture-unknown'?{ok:false,reason:'capture-unknown',...(r.durableComplete===true?{durableComplete:true}:{})}:{ok:false,reason:'reconciliation-blocked'}):null,true);
+};
 function validatePrepared(result,target){
   if(result?.ok===false)return {ok:false,reason:'form-not-ready'};
   const r=result?.review,choice=R.singleChoice(target.campaign,target.origin);
@@ -200,6 +213,7 @@ async function handle(m,sender){
   if(m.op==='previewImport')return previewTab(m.target,m.text);
   if(m.op==='editCache')return editTab(m.target,m.edit,m.value);
   if(m.op==='reconcileSuccess')return reconcileTab(m.target,m.attemptId);
+  if(['prepareLegacyCapture','cancelLegacyCapture','confirmLegacyCapture'].includes(m.op))return legacyCaptureTab(m.target,m.op,m.token,m.confirmed);
   if(m.op==='prepareNext')return prepareNextTab(m.target);
   if(m.op==='prepareFinal')return prepareTab(m.target);
   if(m.op==='cancelFinal')return cancelTab(m.target,m.attemptId);

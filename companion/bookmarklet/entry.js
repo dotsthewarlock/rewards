@@ -14,12 +14,16 @@ function launchBookmarklet(markup,css){
  const close=document.createElement('button');close.type='button';close.textContent='Close workspace';
  close.addEventListener('click',()=>{host.dispatchEvent(new Event('rewards-companion-close'));host.remove();});shell.prepend(close);
  root.append(style,shell);document.body.append(host);
- const epoch=W.contextEpoch(()=>crypto.randomUUID());let prepared=null;
+ const epoch=W.contextEpoch(()=>crypto.randomUUID());let prepared=null,captureReview=null,captureTimer=null,captureGeneration=0;
+ const clearCapture=()=>{captureGeneration++;captureReview?.cancel();captureReview=null;clearTimeout(captureTimer);};
+ const hideCapture=()=>{if(document.hidden)clearCapture();};
+ document.addEventListener('visibilitychange',hideCapture);
+ host.addEventListener('rewards-companion-close',()=>{clearCapture();document.removeEventListener('visibilitychange',hideCapture);},{once:true});
  const clearPrepared=()=>{prepared?.cancel();prepared=null;};
  host.addEventListener('rewards-companion-close',clearPrepared);
  close.addEventListener('click',clearPrepared);
  window.addEventListener('pagehide',()=>{host.dispatchEvent(new Event('rewards-companion-close'));host.remove();},{once:true});
- const syncContext=()=>{const id=D.identity(document);if(epoch.sync(id))clearPrepared();return id;};
+ const syncContext=()=>{const id=D.identity(document);if(epoch.sync(id)){clearPrepared();clearCapture();}return id;};
  const inspect=()=>{
    syncContext();const report=D.report(document),recognized=report?.status==='recognized';
    const target=recognized?{origin:report.origin,campaign:report.campaign,documentToken:epoch.token}:null;
@@ -53,6 +57,24 @@ function launchBookmarklet(markup,css){
      }
      if(op==='revealReward')return L.revealReward(localStorage,c.campaign,fields.snapshot,fields.index);
      if(op==='exportRewards')return L.exportRows(localStorage,c.campaign);
+     if(op==='prepareLegacyCapture'){
+       clearCapture();const version=captureGeneration;
+       const valid=()=>version===captureGeneration&&host.isConnected&&!!syncContext()&&epoch.token===c.documentToken&&document.visibilityState==='visible'&&!document.getElementById('bsp')&&!window.__BS_REWARDS__;
+       const binding=globalThis.RewardsSuccess.prepareLegacyCapture(document,localStorage,navigator.locks,c,valid);
+       if(!binding.ok)return binding;
+       captureReview=binding;
+       captureTimer=setTimeout(clearCapture,60000);
+       return {ok:true,review:binding.review};
+     }
+     if(op==='cancelLegacyCapture'){
+       if(captureReview?.review.token===fields.token)clearCapture();
+       return {ok:true};
+     }
+     if(op==='confirmLegacyCapture'){
+       if(fields.confirmed!==true||captureReview?.review.token!==fields.token||!captureReview)return {ok:false,reason:'reconciliation-blocked'};
+       const binding=captureReview;captureReview=null;clearTimeout(captureTimer);
+       return binding.confirm();
+     }
      if(op==='reconcileSuccess'){
        const current=()=>host.isConnected&&!!syncContext()&&epoch.token===c.documentToken&&document.visibilityState==='visible'&&!document.getElementById('bsp');
        return globalThis.RewardsSuccess.reconcileVisible(document,localStorage,navigator.locks,c,fields.attemptId,current);

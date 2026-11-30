@@ -5,12 +5,14 @@
   if(window.top!==window||!D.allowedOrigin(location.origin)||globalThis.__rewardsDiscoveryLoaded)return;
   globalThis.__rewardsDiscoveryLoaded=true;
   const epoch=W.contextEpoch(()=>crypto.randomUUID());
-  let prepared=null;
+  let prepared=null,captureReview=null,captureTimer=null,captureGeneration=0;
+  const clearCapture=()=>{captureGeneration++;captureReview?.cancel();captureReview=null;clearTimeout(captureTimer);};
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)clearCapture();});
   const clearPrepared=()=>{prepared?.cancel();prepared=null;};
   let observer=null,timer=null,expiry=null,last='',generation=0,root=null,ancestors=[],stopped=false;
   function syncContext(){
     const id=D.identity(document);
-    if(epoch.sync(id)){clearPrepared();last='';generation++;}
+    if(epoch.sync(id)){clearPrepared();clearCapture();last='';generation++;}
     return id;
   }
   function disconnect(){observer?.disconnect();observer=null;clearTimeout(timer);timer=null;clearTimeout(expiry);expiry=null;root=null;ancestors=[];}
@@ -88,6 +90,25 @@
       }
       if(m.type===W.contentType('revealReward'))return reply(L.revealReward(localStorage,report.campaign,m.snapshot,m.index));
       if(m.type===W.contentType('exportRewards'))return reply(L.exportRows(localStorage,report.campaign));
+      if(m.type===W.contentType('prepareLegacyCapture')){
+        clearCapture();const version=captureGeneration;
+        const valid=()=>version===captureGeneration&&!stopped&&!!syncContext()&&m.documentToken===epoch.token&&document.visibilityState==='visible'&&!document.getElementById('bsp')&&!document.getElementById('rewards-companion-dev');
+        const binding=globalThis.RewardsSuccess.prepareLegacyCapture(document,localStorage,navigator.locks,{origin:m.origin,campaign:m.campaign,documentToken:m.documentToken},valid);
+        if(!binding.ok)return reply(binding);
+        captureReview=binding;
+        captureTimer=setTimeout(clearCapture,60000);
+        return reply({ok:true,review:binding.review});
+      }
+      if(m.type===W.contentType('cancelLegacyCapture')){
+        if(captureReview?.review.token===m.token)clearCapture();
+        return reply({ok:true});
+      }
+      if(m.type===W.contentType('confirmLegacyCapture')){
+        if(m.confirmed!==true||captureReview?.review.token!==m.token||!captureReview)return reply({ok:false,reason:'reconciliation-blocked'});
+        const binding=captureReview;captureReview=null;clearTimeout(captureTimer);
+        binding.confirm().then(reply,()=>reply({ok:false,reason:'capture-unknown'}));
+        return true;
+      }
       if(m.type===W.contentType('reconcileSuccess')){
         const current=()=>!stopped&&!!syncContext()&&m.documentToken===epoch.token&&document.visibilityState==='visible'&&!document.getElementById('bsp');
         globalThis.RewardsSuccess.reconcileVisible(document,localStorage,navigator.locks,
@@ -121,7 +142,7 @@
   }
   document.addEventListener('click',e=>observeInteraction(e,'button,input[type="button"],input[type="submit"],a,[role="button"]','control-interaction'),true);
   document.addEventListener('change',e=>observeInteraction(e,'input[type="checkbox"],input[type="radio"],select','selection-change'),true);
-  window.addEventListener('pagehide',()=>{stopped=true;clearPrepared();disconnect();last='';generation++;});
+  window.addEventListener('pagehide',()=>{stopped=true;clearPrepared();clearCapture();disconnect();last='';generation++;});
   window.addEventListener('pageshow',()=>{if(stopped){epoch.reset();stopped=false;capture('document-restored');}});
   capture('initial');
 })();

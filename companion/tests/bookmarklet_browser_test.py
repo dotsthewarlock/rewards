@@ -3,7 +3,7 @@ from pathlib import Path
 import os
 import json
 from playwright.sync_api import sync_playwright, expect
-from claim_fixture import CODE, URL, success_fixture, assert_captured
+from claim_fixture import CODE, URL, success_fixture, assert_captured, legacy_capture_fixture, CAPTURE_FAULT
 from queue_removal_fixture import ROWS, PREFIX, FAULT, seed, snapshot, assert_removed, hold_lock
 from foreground_fixture import URL as FINAL_URL, FIXTURE as FINAL_FIXTURE, WORKFLOW_FIXTURE, show_linked_success, assert_final_captured, HIDDEN_BARCODE_FIXTURE, enter_hidden_barcode, inactive_barcode, hidden_final
 root=Path(__file__).resolve().parents[1]
@@ -266,6 +266,7 @@ with sync_playwright() as p:
     host.get_by_role("button",name="Capture matching reward").click()
     expect(host.locator("#announcement")).to_contain_text("Capture not confirmed")
     assert page.evaluate("JSON.stringify(Object.entries(localStorage).sort())===window.before")
+    page.locator(".codes-container").evaluate("(el,html)=>el.innerHTML=html",'<span class="text">PIN: 0000</span><span class="text">Bonus Code: 000012345678</span>')
     host.get_by_role("button",name="Refresh connection").click()
     host.get_by_role("button",name="Capture matching reward").click()
     expect(host.locator("#announcement")).to_contain_text("Matching reward captured")
@@ -347,6 +348,68 @@ with sync_playwright() as p:
     expect(host.locator("#announcement")).to_contain_text("Matching reward captured")
     assert_final_captured(page)
     expect(host.get_by_role("button",name="Review final claim")).to_have_count(0)
+    # Real shared trusted-click capture-only workflow, no legacy invocation.
+    legacy_url=URL+"?legacy=1"
+    retained_url=URL+"?retained-legacy=1"
+    ctx.route(legacy_url,lambda route:route.fulfill(status=200,content_type="text/html",body=legacy_capture_fixture()))
+    ctx.route(retained_url,lambda route:route.fulfill(status=200,content_type="text/html",body=legacy_capture_fixture(seed=False)))
+    def reset_legacy(retained=False):
+        page.goto(retained_url if retained else legacy_url)
+        page.evaluate(script)
+        expect(host.get_by_role("button",name="Review legacy capture")).to_be_visible()
+    def review_legacy():
+        host.get_by_role("button",name="Review legacy capture").click()
+        expect(host.get_by_role("button",name="Confirm legacy capture")).to_be_visible()
+        assert CODE not in host.locator("main").inner_text() and "000012345678" not in host.locator("main").inner_text()
+    reset_legacy()
+    before=snapshot(page)
+    review_legacy()
+    host.get_by_role("button",name="Cancel capture").click()
+    assert snapshot(page)==before
+    review_legacy()
+    page.locator(".codes-container .text").first.evaluate("el=>el.textContent='PIN: 1111'")
+    host.get_by_role("button",name="Confirm legacy capture").click()
+    expect(host.locator("#announcement")).to_contain_text("Capture not confirmed")
+    assert snapshot(page)==before
+    page.locator(".codes-container .text").first.evaluate("el=>el.textContent='PIN: 0000'")
+    review_legacy()
+    page.clock.fast_forward(61000)
+    host.get_by_role("button",name="Confirm legacy capture").click()
+    expect(host.locator("#announcement")).to_contain_text("Capture not confirmed")
+    assert snapshot(page)==before
+    # A known legacy instance is a stop even with no overlay/lock.
+    page.evaluate("window.__BS_REWARDS__={version:'15.2'}")
+    host.get_by_role("button",name="Review legacy capture").click()
+    expect(host.locator("#announcement")).to_contain_text("Exact legacy confirmation could not be verified")
+    assert snapshot(page)==before
+    page.evaluate("delete window.__BS_REWARDS__")
+    review_legacy()
+    hold_lock(page)
+    host.get_by_role("button",name="Confirm legacy capture").click()
+    expect(host.locator("#announcement")).to_contain_text("Capture not confirmed")
+    assert snapshot(page)==before
+    page.evaluate("window.releaseQueueLock()")
+    page.wait_for_timeout(100)
+    for field in ("giftcards","history","queue","active"):
+        for mode in ("throw","ignore"):
+            reset_legacy()
+            review_legacy()
+            page.evaluate(CAPTURE_FAULT,[field,mode])
+            try:
+                host.get_by_role("button",name="Confirm legacy capture").click()
+                expect(host.locator("#announcement")).to_contain_text("Capture not confirmed")
+                assert page.evaluate("localStorage.getItem('bs_rewards:CA1126VANW:active')!==null&&window.merchantActions===0")
+            finally:
+                page.evaluate("globalThis.restoreCaptureWrite()")
+            retained=snapshot(page)
+            reset_legacy(retained=True)
+            assert snapshot(page)==retained
+            review_legacy()
+            host.get_by_role("button",name="Confirm legacy capture").click()
+            expect(host.locator("#announcement")).to_contain_text("Matching legacy reward captured")
+            assert_captured(page)
+            expect(host.get_by_role("button",name="Review legacy capture")).to_have_count(0)
+    print("Packaged bookmarklet legacy capture-only: masked trusted-click review, cancel, stale fingerprint, competing owner, eight write faults, fresh-document exact recovery and no replay/advance PASS",flush=True)
     assert not errors,errors
     browser.close()
     print("Bookmarklet actual foreground UI: exact review, explicit confirmation, pending intent, linked capture PASS")

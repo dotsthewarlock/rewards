@@ -71,7 +71,11 @@ for name,role in (("bookmarklet.txt","bookmarklet"),("bookmarklet.js","source"))
     shutil.copyfile(build/name,out/asset_names[role])
     assert b"fixtureCode" not in (out/asset_names[role]).read_bytes()
     assert b"function makeSandbox" not in (out/asset_names[role]).read_bytes()
-    assert b"__BS_REWARDS__" not in (out/asset_names[role]).read_bytes()
+    # Only the explicit negative page-world competing-generation check is allowed;
+    # the legacy executable/bootstrap and every other reference remain excluded.
+    runtime=(out/asset_names[role]).read_bytes()
+    guard=b"!window.__BS_REWARDS__"
+    assert runtime.count(guard)==1 and b"__BS_REWARDS__" not in runtime.replace(guard,b""), "legacy bootstrap or unexpected legacy reference"
 # Both distributions must carry exactly the same generated public identity.
 assert identity.encode() in (extracted/panel).read_bytes()
 assert json.dumps(identity)[1:-1].encode() in (out/asset_names["source"]).read_bytes()
