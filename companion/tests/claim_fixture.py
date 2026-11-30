@@ -761,6 +761,78 @@ submit.addEventListener('click',()=>{{window.merchantActions++;errors.innerHTML=
             idle()
             assert page.evaluate("window.nextActions===1&&window.merchantActions===0")
             assert "v154Retry" not in json.loads(cache()["queue"])[0]
+        # P0 native prefilled-entry recovery: actual deployed v15.4, no
+        # runtime change. A synthetic merchant challenge marker represents
+        # manual verification; no real challenge is solved or automated.
+        seed(entry,False,"timeout")
+        page.evaluate("""()=>{const manual=document.createElement('button');manual.type='button';manual.id='manual-verified';manual.textContent='Synthetic manual verification completed';manual.hidden=true;document.body.append(manual);next.addEventListener('click',()=>{if(window.nextActions===1){const frame=document.createElement('iframe');frame.title='recaptcha challenge';frame.id='fixture-challenge';document.body.append(frame);manual.hidden=false;}});manual.addEventListener('click',()=>{document.querySelector('#fixture-challenge').remove();manual.hidden=true;window.mode='success';});}""")
+        load()
+        page.wait_for_selector("#fixture-challenge",state="visible")
+        idle()
+        paused=cache()
+        rows=json.loads(paused["queue"])
+        assert rows[0]["state"]=="processing" and rows[0]["code"]==CODE and "v154Retry" not in rows[0]
+        assert json.loads(paused["active"])["phase"]=="processing"
+        assert page.locator(".wizard-serial-number").input_value()==CODE
+        page.locator("#bsplay").click()
+        idle()
+        assert cache()==paused and page.evaluate("window.nextActions===1&&window.merchantActions===0")
+        page.locator("#manual-verified").click()
+        assert page.locator("#fixture-challenge").count()==0
+        page.locator("#bsplay").click()
+        idle()
+        assert "fresh visible empty code entry" in page.locator("#bsstatus").inner_text()
+        assert cache()==paused and page.evaluate("window.nextActions===1&&window.merchantActions===0")
+        # Real foreground input edit only; clearing this field is not a queue
+        # operation, does not submit, and must not start the script.
+        page.locator(".wizard-serial-number").fill("")
+        assert cache()==paused and page.evaluate("window.nextActions===1&&window.merchantActions===0")
+        page.locator("#bsplay").click()
+        page.wait_for_function("window.merchantActions===1")
+        idle()
+        assert page.evaluate("window.seen")==[CODE,CODE]
+        after=cache()
+        assert json.loads(after["queue"])[0]["state"]=="pending"
+        assert json.loads(after["queue"])[1]==rows[1]
+        assert "v154Retry" not in json.loads(after["queue"])[0]
+        # Wrong/hidden/ambiguous/changed field, owner conflict, or pending
+        # intent must not be mistaken for the same clean pre-final boundary.
+        for mode in ("wrong","hidden","ambiguous","readonly","host","lock","pending","mismatch"):
+            seed(entry,mode=="pending","success")
+            page.evaluate("""([p,code,other,mode])=>{const q=JSON.parse(localStorage.getItem(p+'queue'));if(mode!=='pending'){q[0].state='processing';localStorage.setItem(p+'queue',JSON.stringify(q));localStorage.setItem(p+'active',JSON.stringify({id:q[0].id,code:mode==='mismatch'?other:code,phase:'processing',ts:1}));}serial.value=mode==='wrong'?other:code;next.disabled=false;if(mode==='hidden')serial.hidden=true;if(mode==='ambiguous')serial.after(serial.cloneNode(true));if(mode==='readonly')serial.readOnly=true;}""",[prefix,CODE,OTHER,mode])
+            before=cache()
+            load()
+            if mode=="host": page.evaluate("()=>{const h=document.createElement('div');h.id='rewards-companion-dev';document.body.append(h)}")
+            if mode=="lock": page.evaluate("p=>localStorage.setItem(p+'lock',JSON.stringify({tab:'other',ts:1}))",prefix)
+            page.locator("#bsplay").click()
+            page.wait_for_timeout(180)
+            assert cache()==before and page.evaluate("window.nextActions+window.merchantActions")==0,mode
+            # Even after a field edit, blocked intent, mismatched lineage
+            # and competing ownership cannot authorize execution.
+            if mode in ("pending","mismatch","host","lock"):
+                page.locator(".wizard-serial-number").fill("")
+                page.locator("#bsplay").click()
+                page.wait_for_timeout(180)
+                assert cache()==before and page.evaluate("window.nextActions+window.merchantActions")==0,mode
+        # Consumed budget and existing exclusion survive an ordinary field
+        # edit; only a distinct eligible item may be submitted in the fixture.
+        seed(entry,False,"success")
+        page.evaluate("""([p,code,other])=>{const q=JSON.parse(localStorage.getItem(p+'queue'));q[0].state='processing';q[0].v154Retry=1;const excluded={id:'excluded-row',code:'000000000000000000000000000002',state:'pending',submitted:3,note:'original',created:3,updated:3};q.push({...excluded,state:'duplicate',note:'Set aside — submission outcome unknown',v154Flag:{version:1,kind:'unknown',row:excluded,active:null}});localStorage.setItem(p+'queue',JSON.stringify(q));localStorage.setItem(p+'active',JSON.stringify({id:q[0].id,code,phase:'processing',ts:1}));serial.value=code;next.disabled=false;}""",[prefix,CODE,OTHER])
+        before=cache()
+        load()
+        page.locator("#bsplay").click()
+        idle()
+        assert cache()==before
+        page.locator(".wizard-serial-number").fill("")
+        assert cache()==before and page.evaluate("window.nextActions+window.merchantActions")==0
+        page.locator("#bsplay").click()
+        page.wait_for_function("window.merchantActions===1")
+        idle()
+        rows=json.loads(cache()["queue"])
+        assert page.evaluate("window.seen")==[OTHER]
+        assert rows[0]["v154Retry"]==1 and rows[0]["v154Flag"]["kind"]=="exhausted"
+        assert rows[2]==json.loads(before["queue"])[2]
+        print("v15.4 native prefilled-entry regression: synthetic manual challenge boundary, exact unchanged cache on refusal and manual field clear, explicit fresh rebind, wrong/hidden/ambiguous/readonly/competing/pending/mismatch refusal, consumed budget and existing flag preservation PASS",flush=True)
         print("v15.4: welcome unknown exclusion, exact evidence, continued other item, reimport, checked flags, competing/restriction, bounded pre-final retry/flag and restart PASS",flush=True)
     finally:
         browser.close()
