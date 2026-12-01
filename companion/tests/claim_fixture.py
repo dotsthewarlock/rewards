@@ -62,6 +62,7 @@ def exercise_legacy_maintenance(playwright):
     _exercise_v154(playwright)
     _exercise_v155(playwright)
     _exercise_v156(playwright)
+    _exercise_v157(playwright)
 
 def _exercise_legacy_maintenance(playwright,version):
     from pathlib import Path
@@ -1164,5 +1165,124 @@ submit.addEventListener('click',()=>{{window.finalActions++;document.querySelect
                 review()
                 captured(before)
         print("v15.6 distinct active steps, manual challenge/fallback, exact queued/processing/pending/flagged capture, idempotence, linkage, context/ownership conflicts and eight write faults PASS",flush=True)
+    finally:
+        browser.close()
+
+
+def _exercise_v157(playwright):
+    """Verified manual capture must lead to an actual fresh entry, not a dialog loop."""
+    from pathlib import Path
+    from hashlib import sha256
+    import subprocess
+    base=Path(__file__).resolve().parents[1]
+    frozen=base/"maintenance/Redeem_Prepaid_Rewards_v15.6.js"
+    source=base/"maintenance/Redeem_Prepaid_Rewards_v15.7.js"
+    assert sha256(frozen.read_bytes()).hexdigest()=="37a9df7aec45bfbeafba3fe3af344440b191b3e14bde9eeb981a2b588f13a3e5"
+    print("v15.7 SHA256 "+sha256(source.read_bytes()).hexdigest()+" blob "+subprocess.check_output(["git","hash-object",str(source)],cwd=base).decode().strip(),flush=True)
+    script=source.read_text()
+    browser=playwright.chromium.launch()
+    try:
+        context=browser.new_context()
+        page=context.new_page()
+        prefix="bs_rewards:"+SLUG+":"
+        entry=URL.rsplit("/",1)[0]+"/v157-entry"
+        navigation=URL.rsplit("/",1)[0]+"/v157-navigation"
+        fresh='<main class="bcr-redemption"><form id="new_workflow_data"><div class="step step_active"><input class="wizard-serial-number"><button type="button">Next</button></div></form></main>'
+        success=legacy_capture_fixture(seed=False).replace("</script>",f"""
+window.finalActions=0;
+document.querySelector('.btn-claim-another-code').addEventListener('click',()=>{{document.querySelector('main').outerHTML={json.dumps(fresh)};document.querySelector('main').addEventListener('click',()=>window.finalActions++);}});
+</script>""")
+        anchor=legacy_capture_fixture(seed=False).replace('<button class="btn-claim-another-code">Claim Another</button>',f'<a class="btn-claim-another-code" href="{entry}">Claim Another</a>')
+        fresh_document=f'<!doctype html><body data-slug="{SLUG}">{fresh}<script>window.finalActions=0;document.querySelector("main").addEventListener("click",()=>window.finalActions++);</script></body>'
+        context.route("**/*",lambda route:route.fulfill(status=200,content_type="text/html",body={URL:success,navigation:anchor,entry:fresh_document}[route.request.url]) if route.request.url in (URL,navigation,entry) else route.abort())
+        def seed():
+            page.goto(URL)
+            page.bring_to_front()
+            page.evaluate("""([p,code,other])=>{localStorage.clear();const q=[{id:'fixture-row',code,state:'processing',created:1,updated:1},{id:'next-row',code:other,state:'queued',created:2,updated:2},{id:'third-row',code:'000000000000000000000000000002',state:'queued',created:3,updated:3}];localStorage.setItem(p+'queue',JSON.stringify(q));localStorage.setItem(p+'active',JSON.stringify({id:q[0].id,code,phase:'processing',ts:1}));localStorage.setItem(p+'email','fixture@example.invalid');localStorage.setItem(p+'auto','false');}""",[prefix,CODE,OTHER])
+        def cache():
+            return page.evaluate("p=>Object.fromEntries(['queue','active','history','giftcards','email','auto'].map(n=>[n,localStorage.getItem(p+n)]))",prefix)
+        def load():
+            page.evaluate(script)
+            page.wait_for_function("window.__BS_REWARDS__?.version==='15.7'")
+        def idle():
+            page.wait_for_function("p=>localStorage.getItem(p+'lock')===null&&!['Ⅱ Pause / Stop','Stopping…','Cancel verification'].includes(document.querySelector('#bsplay').textContent)",arg=prefix,timeout=12000)
+        def capture(accept=True):
+            page.once("dialog",lambda d:d.accept() if accept else d.dismiss())
+            page.locator("#bsplay").click()
+            idle()
+        def completed():
+            seed()
+            original=cache()
+            load()
+            capture(False)
+            assert cache()==original and page.locator("#bsplay").inner_text()=="Capture / Verify result"
+            capture()
+            data=cache()
+            q=json.loads(data["queue"])
+            assert [r["state"] for r in q]==["complete","queued","queued"] and q[1:]==json.loads(original["queue"])[1:]
+            assert data["active"] is None and len(json.loads(data["history"]))==len(json.loads(data["giftcards"]))==1
+            assert json.loads(data["history"])[0]["giftKey"]==json.loads(data["giftcards"])[0]["key"]
+            assert page.locator("#bsplay").inner_text()=="Continue" and page.evaluate("window.merchantActions===0")
+            return data
+        dialogs=[]
+        def unexpected(d):
+            dialogs.append(d.message)
+            d.dismiss()
+        data=completed()
+        page.on("dialog",unexpected)
+        page.locator("#bsplay").click()
+        idle()
+        assert not dialogs and cache()==data and page.evaluate("window.merchantActions===1&&window.finalActions===0")
+        assert page.locator(".wizard-serial-number").input_value()=="" and "Start / Resume" in page.locator("#bsplay").inner_text()
+        page.remove_listener("dialog",unexpected)
+        # Exact persisted capture after normal document unload/reinjection.
+        data=completed()
+        page.goto(navigation)
+        load()
+        assert page.locator("#bsplay").inner_text()=="Continue"
+        page.on("dialog",unexpected)
+        with page.expect_navigation(url=entry):
+            page.locator("#bsplay").click()
+        assert not dialogs and cache()==data and page.evaluate("window.finalActions===0")
+        assert page.evaluate("p=>localStorage.getItem(p+'lock')===null",prefix)
+        page.remove_listener("dialog",unexpected)
+        # A stale Continue label cannot silently authorize a changed result.
+        for mode in ("missing-history","wrong-source","wrong-gift","other-pending","legacy-lock","shared-lock","changed-context","changed-cache","disabled","mousedown-drift","stale-entry"):
+            data=completed()
+            if mode=="missing-history": page.evaluate("p=>localStorage.removeItem(p+'history')",prefix)
+            if mode=="wrong-source": page.locator("#eligible").evaluate("(e,c)=>e.textContent='Eligible Card: '+c",OTHER)
+            if mode=="wrong-gift": page.evaluate("p=>{const g=JSON.parse(localStorage.getItem(p+'giftcards'));g[0].slug='CA1126OTHER';localStorage.setItem(p+'giftcards',JSON.stringify(g))}",prefix)
+            if mode=="other-pending": page.evaluate("p=>{const q=JSON.parse(localStorage.getItem(p+'queue'));q[1].state='pending';q[1].submitted=2;localStorage.setItem(p+'queue',JSON.stringify(q))}",prefix)
+            if mode=="legacy-lock": page.evaluate("p=>localStorage.setItem(p+'lock',JSON.stringify({tab:'other',ts:1}))",prefix)
+            if mode=="shared-lock":
+                page.evaluate("()=>{navigator.locks.request('bs_rewards:companion:data-v1',()=>new Promise(r=>window.releaseFixture=r));}")
+                page.wait_for_function("typeof window.releaseFixture==='function'")
+            if mode=="changed-context": page.evaluate("""()=>{const digest=crypto.subtle.digest.bind(crypto.subtle);crypto.subtle.digest=async(...args)=>{const h=await digest(...args);document.querySelector('#eligible').textContent='Eligible Card: changed';return h;};}""")
+            if mode=="changed-cache": page.evaluate("""p=>{const digest=crypto.subtle.digest.bind(crypto.subtle);crypto.subtle.digest=async(...args)=>{const h=await digest(...args);const q=JSON.parse(localStorage.getItem(p+'queue'));q[1].note='external change';localStorage.setItem(p+'queue',JSON.stringify(q));return h;};}""",prefix)
+            if mode=="disabled": page.locator(".btn-claim-another-code").evaluate("e=>e.disabled=true")
+            if mode=="stale-entry": page.evaluate("(html)=>{document.querySelector('main').outerHTML=html;document.querySelector('main').addEventListener('click',()=>window.finalActions++);}",fresh)
+            if mode=="mousedown-drift": page.locator(".btn-claim-another-code").evaluate("e=>e.addEventListener('mousedown',()=>document.querySelector('#eligible').textContent='Eligible Card: changed')")
+            before=cache()
+            page.on("dialog",unexpected)
+            page.locator("#bsplay").click()
+            if mode=="legacy-lock": page.wait_for_timeout(200)
+            else: idle()
+            page.remove_listener("dialog",unexpected)
+            assert not dialogs and page.evaluate("window.merchantActions===0&&window.finalActions===0"),mode
+            after=cache()
+            if mode=="changed-cache":
+                assert json.loads(after["queue"])[1]["note"]=="external change" and all(after[k]==before[k] for k in before if k!="queue")
+            else: assert after==before,mode
+            if mode=="shared-lock": page.evaluate("releaseFixture()")
+        # Failed capture cannot reach Continue.
+        seed()
+        load()
+        page.evaluate(CAPTURE_FAULT,["queue","ignore"])
+        capture()
+        assert page.locator("#bsplay").inner_text()=="Capture / Verify result" and page.evaluate("window.merchantActions===0")
+        page.evaluate("restoreCaptureWrite()")
+        capture()
+        assert page.locator("#bsplay").inner_text()=="Continue"
+        print("v15.7 capture then explicit Continue, fresh in-document and ordinary navigation, reinjection, no duplicate dialog or claim, preserved queue, conflict/drift/lock/write-fault PASS",flush=True)
     finally:
         browser.close()
