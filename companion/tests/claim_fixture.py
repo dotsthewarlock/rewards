@@ -64,6 +64,7 @@ def exercise_legacy_maintenance(playwright):
     _exercise_v156(playwright)
     _exercise_v157(playwright)
     _exercise_v158(playwright)
+    _exercise_v159(playwright)
 
 def _exercise_legacy_maintenance(playwright,version):
     from pathlib import Path
@@ -1398,5 +1399,105 @@ email.querySelector('button').onclick=()=>{{window.finalActions++;showSuccess();
         idle("Continue")
         assert len(json.loads(cache()["history"]))==len(json.loads(cache()["giftcards"]))==1 and not dialogs
         print("v15.8 popup-free exact success on invocation/manual stage change, local reconciliation, Complete/Continue, hidden-source email assistance without final action, idempotence and fault recovery PASS",flush=True)
+    finally:
+        browser.close()
+
+
+def _exercise_v159(playwright):
+    """Native disabled retained entry, inactive serial email, and cancellable opt-in startup."""
+    from pathlib import Path
+    from hashlib import sha256
+    import subprocess
+    base=Path(__file__).resolve().parents[1]
+    source=base/"maintenance/Redeem_Prepaid_Rewards_v15.9.js"
+    assert sha256((base/"maintenance/Redeem_Prepaid_Rewards_v15.8.js").read_bytes()).hexdigest()=="3d642563a951a8dff8cb3c5f279866511afb342368673239ba69d9c3513e2b23"
+    print("v15.9 SHA256 "+sha256(source.read_bytes()).hexdigest()+" blob "+subprocess.check_output(["git","hash-object",str(source)],cwd=base).decode().strip(),flush=True)
+    script=source.read_text()
+    browser=playwright.chromium.launch()
+    try:
+        context=browser.new_context()
+        page=context.new_page()
+        prefix="bs_rewards:"+SLUG+":"
+        success=legacy_capture_fixture(seed=False)
+        main=success[success.index("<main"):success.index("</main>")+7]
+        wizard=f"""<!doctype html><body data-slug="{SLUG}"><main class="bcr-redemption"><form id="new_workflow_data">
+<div class="step step_active" id="entry"><input class="wizard-serial-number"><button type="button">Next</button></div>
+<div class="step" id="email" hidden><input type="email" id="workflow_data_email"><input type="email" id="workflow_data_email_confirmation"><input type="checkbox" id="workflow_data_terms_of_service"><button type="button" name="commit" disabled>Show &amp; Email Code</button></div></form></main><script>
+window.nextActions=0;window.finalActions=0;window.serialEvents=0;window.firstNext=0;window.emailEvents=0;
+const entry=document.querySelector('#entry'),email=document.querySelector('#email'),serial=entry.querySelector('input'),next=entry.querySelector('button'),submit=email.querySelector('button');
+for(const event of ['input','change','keydown','keypress','keyup'])serial.addEventListener(event,()=>{{window.serialEvents++;if(window.lockOnInput)serial.disabled=true;}});
+for(const event of ['input','change'])email.addEventListener(event,()=>window.emailEvents++);
+next.onclick=()=>{{window.nextActions++;window.firstNext=performance.now();entry.hidden=true;entry.classList.remove('step_active');serial.disabled=true;next.disabled=true;email.hidden=false;email.classList.add('step_active');}};
+email.addEventListener('input',()=>{{if(document.querySelector('#workflow_data_email').value&&document.querySelector('#workflow_data_email_confirmation').value&&document.querySelector('#workflow_data_terms_of_service').checked)submit.disabled=false;}});
+submit.onclick=()=>{{window.finalActions++;document.querySelector('main').outerHTML={json.dumps(main)};}};
+</script></body>"""
+        context.route("**/*",lambda route:route.fulfill(status=200,content_type="text/html",body=wizard) if route.request.url==URL else route.abort())
+        dialogs=[]
+        page.on("dialog",lambda d:(dialogs.append(d.message),d.accept()))
+        def seed(mode="fresh",auto=False):
+            page.goto(URL)
+            page.bring_to_front()
+            page.evaluate("""([p,c,o,m,a])=>{localStorage.clear();const q=[{id:'first',code:c,state:'queued',created:1,updated:1},{id:'second',code:o,state:'queued',created:2,updated:2}];if(['retained','wrong','disabled-next','pending'].includes(m)){q[0].state=m==='pending'?'pending':'processing';if(m==='pending')q[0].submitted=1;localStorage.setItem(p+'active',JSON.stringify({id:'first',code:c,phase:m==='pending'?'submitted':'processing',ts:1}));}localStorage.setItem(p+'queue',JSON.stringify(q));localStorage.setItem(p+'email','fixture@example.invalid');localStorage.setItem(p+'auto',a?'1':'0');if(['retained','wrong','disabled-next','pending','unlinked','email'].includes(m)){serial.value=m==='wrong'?o:c;serial.disabled=true;}if(m==='disabled-next')next.disabled=true;if(m==='email')next.click();if(m==='lock')localStorage.setItem(p+'lock',JSON.stringify({tab:'other',ts:1}));if(m==='challenge'){const frame=document.createElement('iframe');frame.title='recaptcha challenge';frame.style='width:200px;height:100px';document.body.append(frame);}}""",[prefix,CODE,OTHER,mode,auto])
+        def cache():
+            return page.evaluate("p=>Object.fromEntries(['queue','active','history','giftcards'].map(n=>[n,localStorage.getItem(p+n)]))",prefix)
+        def load():
+            page.evaluate("window.invoked=performance.now()")
+            page.evaluate(script)
+            page.wait_for_function("window.__BS_REWARDS__?.version==='15.9'")
+        def idle():
+            page.wait_for_function("document.querySelector('#bsplay').textContent.includes('Start / Resume')",timeout=10000)
+        def assisted():
+            page.wait_for_function("document.querySelector('#workflow_data_email').value==='fixture@example.invalid'&&document.querySelector('#bsplay').textContent.includes('Start / Resume')",timeout=10000)
+            assert page.evaluate("serial.disabled&&entry.hidden&&window.nextActions===1&&window.finalActions===0&&submit.disabled")
+        # Exact reviewed pre-submit retained disabled value: only enabled Next, no source event.
+        seed("retained")
+        load()
+        assert page.evaluate("window.nextActions===0")
+        page.locator("#bsplay").click()
+        assisted()
+        assert len(dialogs)==1 and page.evaluate("window.serialEvents===0")
+        page.locator("#workflow_data_terms_of_service").check()
+        page.locator("[name=commit]").click()
+        page.wait_for_function("document.querySelector('#bsplay').textContent==='Continue'")
+        assert page.evaluate("window.finalActions===1") and json.loads(cache()["queue"])[0]["state"]=="complete"
+        assert len(json.loads(cache()["history"]))==len(json.loads(cache()["giftcards"]))==1
+        dialogs.clear()
+        # No lineage, wrong exact value, disabled Next, pending, or already-email invocation: no assisted merchant action.
+        for mode in ("unlinked","wrong","disabled-next","pending","email"):
+            seed(mode,True)
+            before=cache()
+            load()
+            page.wait_for_timeout(100)
+            if mode!="pending": page.locator("#bsplay").click()
+            assert cache()==before and not dialogs
+            assert page.evaluate("window.serialEvents===0&&window.emailEvents===0&&window.finalActions===0")
+            assert page.evaluate("window.nextActions")==int(mode=="email")
+        # OFF does not wake; opt-in timer starts one normal pre-final run, never grants final.
+        seed()
+        before=cache()
+        load()
+        page.wait_for_timeout(2100)
+        assert cache()==before and page.evaluate("window.nextActions===0&&window.serialEvents===0")
+        seed("fresh",True)
+        page.evaluate("window.lockOnInput=true")
+        load()
+        assert "Pause" in page.locator("#bsplay").inner_text()
+        page.wait_for_timeout(1000)
+        assert page.evaluate("window.nextActions===0&&window.serialEvents===0")
+        assisted()
+        assert page.evaluate("window.firstNext-window.invoked>=1950&&window.serialEvents===1")
+        # Cancel immediately by Pause, OFF, repeated invocation, or invalidate context during countdown.
+        for mode in ("pause","off","repeat","drift","challenge","lock","pending"):
+            seed(mode if mode in ("challenge","lock","pending") else "fresh",True)
+            before=cache()
+            load()
+            if mode=="pause":page.locator("#bsplay").click()
+            if mode=="off":page.locator("#bsauto").click()
+            if mode=="repeat":page.evaluate(script)
+            if mode=="drift":page.evaluate("document.body.dataset.slug='CA1126OTHER'")
+            page.wait_for_timeout(2150)
+            assert cache()==before and page.evaluate("window.nextActions===0&&window.serialEvents===0&&window.finalActions===0"),mode
+        assert not dialogs
+        print("v15.9 native disabled source and enabled Next, inactive serial email/manual final, exact automatic capture, 2000ms opt-in and cancel/identity/lock/challenge/pending fences PASS",flush=True)
     finally:
         browser.close()
