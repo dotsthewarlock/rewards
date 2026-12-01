@@ -42,7 +42,8 @@ jobs:
           def ignored(p):
               return (p.startswith(('companion/docs/', 'companion/launcher/'))
                       or p.endswith('.md')
-                      or p in ('companion/tests/launcher_browser_test.py',
+                      or p in ('.github/workflows/launcher-browser.yml',
+                               'companion/tests/launcher_browser_test.py',
                                'companion/tests/launcher_publication_test.py'))
           def split_fixture(source, name):
               marker = 'def ' + name + '(playwright):'
