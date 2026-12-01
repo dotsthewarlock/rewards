@@ -63,6 +63,7 @@ def exercise_legacy_maintenance(playwright):
     _exercise_v155(playwright)
     _exercise_v156(playwright)
     _exercise_v157(playwright)
+    _exercise_v158(playwright)
 
 def _exercise_legacy_maintenance(playwright,version):
     from pathlib import Path
@@ -1284,5 +1285,118 @@ document.querySelector('.btn-claim-another-code').addEventListener('click',()=>{
         capture()
         assert page.locator("#bsplay").inner_text()=="Continue"
         print("v15.7 capture then explicit Continue, fresh in-document and ordinary navigation, reinjection, no duplicate dialog or claim, preserved queue, conflict/drift/lock/write-fault PASS",flush=True)
+    finally:
+        browser.close()
+
+
+def _exercise_v158(playwright):
+    """Manual distinct-step completion and popup-free success reconciliation."""
+    from pathlib import Path
+    from hashlib import sha256
+    import subprocess
+    base=Path(__file__).resolve().parents[1]
+    source=base/"maintenance/Redeem_Prepaid_Rewards_v15.8.js"
+    assert sha256((base/"maintenance/Redeem_Prepaid_Rewards_v15.7.js").read_bytes()).hexdigest()=="da9892e6ef64fcf7d95521ec6b1522e747e0aff6869073cbcee51774da9e0bce"
+    print("v15.8 SHA256 "+sha256(source.read_bytes()).hexdigest()+" blob "+subprocess.check_output(["git","hash-object",str(source)],cwd=base).decode().strip(),flush=True)
+    script=source.read_text()
+    browser=playwright.chromium.launch()
+    try:
+        context=browser.new_context()
+        page=context.new_page()
+        prefix="bs_rewards:"+SLUG+":"
+        entry=URL.rsplit("/",1)[0]+"/v158-entry"
+        fresh='<main class="bcr-redemption"><form id="new_workflow_data"><div class="step step_active"><input class="wizard-serial-number"><button type="button">Next</button></div></form></main>'
+        confirmation=legacy_capture_fixture(seed=False)
+        main=confirmation[confirmation.index("<main"):confirmation.index("</main>")+7]
+        install=f"""function showSuccess(){{document.querySelector('main').outerHTML={json.dumps(main)};document.querySelector('.btn-claim-another-code').addEventListener('click',()=>{{window.nextClaims++;document.querySelector('main').outerHTML={json.dumps(fresh)};}});}}"""
+        success=confirmation.replace("</script>",f"window.nextClaims=0;window.finalActions=0;{install}showSuccess();</script>")
+        wizard=f"""<!doctype html><body data-slug="{SLUG}"><main class="bcr-redemption"><form id="new_workflow_data">
+<div class="step step_active" id="welcome"><button type="button">Get My Bonus</button></div>
+<div class="step" id="entry" hidden><input class="wizard-serial-number"><button type="button">Next</button></div>
+<div class="step" id="email" hidden><input type="email" id="workflow_data_email"><input type="email" id="workflow_data_email_confirmation"><input type="checkbox" id="workflow_data_terms_of_service"><button type="button" name="commit">Show &amp; Email Code</button></div></form></main><script>
+window.nextClaims=0;window.finalActions=0;window.nextActions=0;{install}
+function step(from,to){{from.hidden=true;from.classList.remove('step_active');to.hidden=false;to.classList.add('step_active');}}
+const welcome=document.querySelector('#welcome'),entry=document.querySelector('#entry'),email=document.querySelector('#email');
+welcome.querySelector('button').onclick=()=>step(welcome,entry);
+entry.querySelector('button').onclick=()=>{{window.nextActions++;entry.querySelector('input').readOnly=true;step(entry,email);if(window.keepSource)entry.hidden=false;}};
+email.querySelector('button').onclick=()=>{{window.finalActions++;showSuccess();}};
+</script></body>"""
+        context.route("**/*",lambda route:route.fulfill(status=200,content_type="text/html",body=wizard if route.request.url==entry else success) if route.request.url in (URL,entry) else route.abort())
+        dialogs=[]
+        page.on("dialog",lambda d:(dialogs.append(d.message),d.dismiss()))
+        def seed(url=URL,mode="queued"):
+            page.goto(url)
+            page.bring_to_front()
+            page.evaluate("""([p,c,o,m])=>{localStorage.clear();const q=[{id:'first',code:c,state:'queued',created:1,updated:1},{id:'second',code:o,state:'queued',created:2,updated:2}];if(m==='single')q.pop();if(m==='held')q[0].note='Merchant restriction before final submission; explicit resume required';if(m==='other-pending'){q[1].state='pending';q[1].submitted=2;localStorage.setItem(p+'active',JSON.stringify({id:q[1].id,code:o,phase:'submitted',ts:2}));}if(m==='flag'){q[0].v154Flag={version:1,kind:'unknown',row:{...q[0],state:'pending'},active:null};q[0].state='duplicate';}if(m==='conflict')localStorage.setItem(p+'history',JSON.stringify([{code:c,giftKey:'wrong'}]));if(m==='lock')localStorage.setItem(p+'lock',JSON.stringify({tab:'other',ts:1}));localStorage.setItem(p+'queue',JSON.stringify(q));localStorage.setItem(p+'email','fixture@example.invalid');localStorage.setItem(p+'auto','0');}""",[prefix,CODE,OTHER,mode])
+        def cache():
+            return page.evaluate("p=>Object.fromEntries(['queue','active','history','giftcards','email','auto'].map(n=>[n,localStorage.getItem(p+n)]))",prefix)
+        def load():
+            page.evaluate(script)
+            page.wait_for_function("window.__BS_REWARDS__?.version==='15.8'")
+        def idle(label):
+            page.wait_for_function("label=>document.querySelector('#bsplay').textContent===label",arg=label,timeout=12000)
+        def captured(before,label="Continue"):
+            idle(label)
+            after=cache()
+            assert [r["state"] for r in json.loads(after["queue"])][0]=="complete"
+            assert json.loads(after["queue"])[1:]==json.loads(before["queue"])[1:]
+            assert len(json.loads(after["giftcards"]))==len(json.loads(after["history"]))==1
+            assert json.loads(after["history"])[0]["giftKey"]==json.loads(after["giftcards"])[0]["key"]
+            assert after["active"]==before["active"] and after["email"]==before["email"] and after["auto"]==before["auto"]
+            assert not dialogs and page.evaluate("window.nextClaims===0")
+            return after
+        for mode,label in (("queued","Continue"),("flag","Continue"),("single","Complete"),("other-pending","Complete")):
+            seed(mode=mode)
+            before=cache()
+            load()
+            after=captured(before,label)
+            assert page.evaluate("window.finalActions===0")
+            page.evaluate(script)
+            idle(label)
+            assert cache()==after
+            if mode=="queued":
+                page.locator("#bsplay").click()
+                page.wait_for_function("window.nextClaims===1&&document.querySelector('#bsplay').textContent.includes('Start / Resume')")
+                assert cache()==after and page.evaluate("window.finalActions===0")
+        # Actual welcome -> exact Next -> hidden serial/email assistance -> manual final.
+        seed(entry,"held")
+        before=cache()
+        load()
+        page.locator("#bsplay").click()
+        page.wait_for_function("document.querySelector('#workflow_data_email').value==='fixture@example.invalid'&&document.querySelector('#bsplay').textContent.includes('Start / Resume')",timeout=15000)
+        assert page.evaluate("window.nextActions===1&&window.finalActions===0&&document.querySelector('#entry').hidden")
+        assert not page.locator("#workflow_data_terms_of_service").is_checked()
+        page.evaluate("window.__BS_REWARDS__.stop()")
+        page.locator("#workflow_data_terms_of_service").check()
+        page.locator("[name=commit]").click()
+        idle("Continue")
+        after=cache()
+        assert json.loads(after["queue"])[0]["state"]=="complete" and json.loads(after["queue"])[1:]==json.loads(before["queue"])[1:]
+        assert after["active"] is None and page.evaluate("window.finalActions===1&&window.nextClaims===0")
+        assert not dialogs
+        # Previously supported visible-source flow still submits only through the existing intent gate.
+        seed(entry,"held")
+        page.evaluate("window.keepSource=true")
+        load()
+        page.locator("#bsplay").click()
+        idle("Continue")
+        assert page.evaluate("window.finalActions===1&&window.nextClaims===0") and not dialogs
+        assert json.loads(cache()["queue"])[0]["state"]=="complete" and cache()["active"] is None
+        for mode in ("conflict","lock"):
+            seed(mode=mode)
+            before=cache()
+            load()
+            page.wait_for_function("document.querySelector('#bsstatus').textContent.includes('not captured')")
+            assert cache()==before and page.evaluate("window.finalActions===0&&window.nextClaims===0") and not dialogs
+        seed()
+        page.evaluate(CAPTURE_FAULT,["queue","ignore"])
+        load()
+        page.wait_for_function("document.querySelector('#bsstatus').textContent.includes('not captured')")
+        assert json.loads(cache()["queue"])[0]["state"]=="queued" and page.evaluate("window.nextClaims===0")
+        page.evaluate("restoreCaptureWrite()")
+        page.locator("#bsplay").click()
+        idle("Continue")
+        assert len(json.loads(cache()["history"]))==len(json.loads(cache()["giftcards"]))==1 and not dialogs
+        print("v15.8 popup-free exact success on invocation/manual stage change, local reconciliation, Complete/Continue, hidden-source email assistance without final action, idempotence and fault recovery PASS",flush=True)
     finally:
         browser.close()

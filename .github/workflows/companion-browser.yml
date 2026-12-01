@@ -1,8 +1,17 @@
 name: Companion synthetic browser verification
 on:
+  workflow_dispatch:
   push:
     branches: [companion-dev, companion-functional-dev]
-    paths: ['companion/**', '.github/workflows/companion-browser.yml']
+    tags: ['companion-full-ci-*']
+    paths:
+      - 'companion/**'
+      - '!companion/**/*.md'
+      - '!companion/docs/**'
+      - '!companion/launcher/**'
+      - '!companion/tests/launcher_browser_test.py'
+      - '!companion/tests/launcher_publication_test.py'
+      - '.github/workflows/companion-browser.yml'
 permissions:
   contents: read
 jobs:
@@ -14,23 +23,115 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - run: npm test --prefix companion
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Select affected test scope
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.before }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          python - <<'PY'
+          import ast, os, re, subprocess
+          from pathlib import Path
+          fixture = 'companion/tests/claim_fixture.py'
+          pattern = re.compile(r'companion/maintenance/Redeem_Prepaid_Rewards_v15\.(\d+)\.js')
+          def git(*args):
+              return subprocess.check_output(['git', *args], text=True)
+          def ignored(p):
+              return (p.startswith(('companion/docs/', 'companion/launcher/'))
+                      or p.endswith('.md')
+                      or p in ('companion/tests/launcher_browser_test.py',
+                               'companion/tests/launcher_publication_test.py'))
+          def split_fixture(source, name):
+              marker = 'def ' + name + '(playwright):'
+              lines = source.splitlines(keepends=True)
+              starts = [i for i, line in enumerate(lines) if line.rstrip('\n') == marker]
+              if len(starts) != 1:
+                  return None
+              i = starts[0]
+              tail = ast.parse(''.join(lines[i:])).body
+              if len(tail) != 1 or not isinstance(tail[0], ast.FunctionDef) or tail[0].name != name:
+                  return None
+              return ''.join(lines[:i])
+          def select():
+              base = os.environ.get('BASE_SHA', '')
+              if (os.environ.get('EVENT') != 'push' or not re.fullmatch(r'[0-9a-f]{40}', base)
+                      or base == '0'*40 or os.environ.get('GITHUB_REF','').startswith('refs/tags/')
+                      or '[full-ci]' in git('log','-1','--format=%B')):
+                  return 'full'
+              changed = [p for p in git('diff','--no-renames','--name-only','-z',base,'HEAD').split('\0') if p and not ignored(p)]
+              sources = [p for p in changed if pattern.fullmatch(p)]
+              if len(sources) != 1 or set(changed) - {sources[0], fixture}:
+                  return 'full'
+              source = sources[0]
+              if not Path(source).is_file():
+                  return 'full'
+              minor = int(pattern.fullmatch(source).group(1))
+              versions = [int(m.group(1)) for p in Path('companion/maintenance').glob('*.js') if (m := pattern.fullmatch(p.as_posix()))]
+              if minor != max(versions):
+                  return 'full'
+              name = '_exercise_v15' + str(minor)
+              new = Path(fixture).read_text()
+              prefix = split_fixture(new, name)
+              call = '    ' + name + '(playwright)\n'
+              if prefix is None or prefix.count(call) != 1:
+                  return 'full'
+              old = git('show',base+':'+fixture)
+              previous = split_fixture(old, name)
+              if previous is None:
+                  if prefix.replace(call,'',1).rstrip() != old.rstrip():
+                      return 'full'
+              elif prefix != previous:
+                  return 'full'
+              return name
+          try:
+              scope = select()
+          except (OSError, ValueError, SyntaxError, subprocess.SubprocessError):
+              scope = 'full'
+          print('Selected CI scope:', scope)
+          with open(os.environ['GITHUB_OUTPUT'],'a') as out:
+              out.write('scope='+scope+'\n')
+          PY
+      - uses: actions/setup-node@v4
+        if: steps.scope.outputs.scope == 'full'
+        with:
+          node-version: '22'
+      - run: npm test --prefix companion
+        if: steps.scope.outputs.scope == 'full'
       - run: python -m pip install playwright==1.51.0
       - run: python -m playwright install --with-deps chromium
+      - name: Focused maintenance browser regression
+        if: steps.scope.outputs.scope != 'full'
+        env:
+          TEST_SCOPE: ${{ steps.scope.outputs.scope }}
+        run: |
+          python - <<'PY'
+          import os, re, sys
+          from playwright.sync_api import sync_playwright
+          sys.path.insert(0, 'companion/tests')
+          import claim_fixture
+          name = os.environ['TEST_SCOPE']
+          if not re.fullmatch(r'_exercise_v15\d+', name):
+              raise RuntimeError('Invalid maintenance test scope')
+          with sync_playwright() as playwright:
+              getattr(claim_fixture, name)(playwright)
+          PY
       - run: python companion/tests/browser_test.py
+        if: steps.scope.outputs.scope == 'full'
       - run: npm run build:bookmarklet --prefix companion
+        if: steps.scope.outputs.scope == 'full'
       - run: python companion/scripts/package-development.py
+        if: steps.scope.outputs.scope == 'full'
       - run: python companion/tests/discovery_browser_test.py
+        if: steps.scope.outputs.scope == 'full'
         env:
           COMPANION_EXTENSION_DIR: companion/.build/packaged-extension
       - run: python companion/tests/bookmarklet_browser_test.py
+        if: steps.scope.outputs.scope == 'full'
       - uses: actions/upload-artifact@v4
+        if: steps.scope.outputs.scope == 'full'
         with:
           name: companion-development-${{ github.sha }}
           path: companion/.build/development/
