@@ -126,3 +126,5 @@ User requests lean immediate deployable hotfix including current loader; accepte
 **v15.8 exact testing delivery:** candidate 66844eb, CI 46565872932 SUCCESS, independent acceptance recorded in README. a-scr may publish exact immutable testing asset through existing release gates without redundant functional rerun. Preserve all pins and rollback; native acceptance outstanding. Functional CI scope optimization is independent of publication.
 
 **v15.8 delivery closure / v15.9 scope:** main d3ef85f and launcher closure fa52532 accepted, 32/32 hosted, 29 prior hashes unchanged. Native stage findings and bounded successor/startup authority recorded in README and AGENTS. Preserve all pins and prior assets; testing-only, no Stable promotion.
+
+**v15.9 testing authority:** exact feda846 accepted under focused CI 46570061027; Master README acceptance and reservation govern immediate testing-only publication. Preserve pins, immutable assets and rollback; native acceptance outstanding.
