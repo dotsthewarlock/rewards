@@ -61,6 +61,7 @@ def exercise_legacy_maintenance(playwright):
     _exercise_pending_recovery(playwright)
     _exercise_v154(playwright)
     _exercise_v155(playwright)
+    _exercise_v156(playwright)
 
 def _exercise_legacy_maintenance(playwright,version):
     from pathlib import Path
@@ -971,5 +972,197 @@ submit.addEventListener('click',()=>{{window.merchantActions++;errors.innerHTML=
         assert cache()==before and page.evaluate("window.nextActions+window.merchantActions")==0
         page.evaluate("releaseFixture()")
         print("v15.5 retained entry: manual challenge/repopulation, reviewed cancellation and exact resume, held/flag lineage, wrong/hidden/readonly/ambiguous/disabled/unknown/pending/exhausted/restriction/competing refusal, linked evidence, mousedown drift, recurring challenge, repeat and budget faults PASS",flush=True)
+    finally:
+        browser.close()
+
+
+def _exercise_v156(playwright):
+    """Real distinct merchant steps and explicit manual confirmation recovery."""
+    from pathlib import Path
+    from hashlib import sha256
+    import subprocess
+    base=Path(__file__).resolve().parents[1]
+    source=base/"maintenance/Redeem_Prepaid_Rewards_v15.6.js"
+    scripts={v:(base/f"maintenance/Redeem_Prepaid_Rewards_v{v}.js").read_text() for v in ("15.5","15.6")}
+    assert sha256((base/"maintenance/Redeem_Prepaid_Rewards_v15.5.js").read_bytes()).hexdigest()=="82f88832b0a8713b306cb824487bbf9a6eefb2a605cdf108fce0ae5714778722"
+    print("v15.6 SHA256 "+sha256(source.read_bytes()).hexdigest()+" blob "+subprocess.check_output(["git","hash-object",str(source)],cwd=base).decode().strip(),flush=True)
+    browser=playwright.chromium.launch()
+    try:
+        context=browser.new_context()
+        page=context.new_page()
+        prefix="bs_rewards:"+SLUG+":"
+        entry=URL.rsplit("/",1)[0]+"/v156-entry"
+        success=legacy_capture_fixture(seed=False)
+        success_main=success[success.index("<main"):success.index("</main>")+7].replace('class="btn-claim-another-code"','class="btn-claim-another-code" disabled')
+        wizard=f"""<!doctype html><body data-slug="{SLUG}"><main class="bcr-redemption"><form id="new_workflow_data">
+<div class="step step_active" id="entry-step"><input class="wizard-serial-number"><button type="button" id="next">Next</button></div>
+<div class="step" id="email-step" hidden><input type="email" id="workflow_data_email"><input type="email" id="workflow_data_email_confirmation"><input type="checkbox" id="workflow_data_terms_of_service"><button type="button" name="commit">Show &amp; Email Code</button></div></form></main>
+<button type="button" id="manual" hidden>Complete manual challenge</button><script>
+window.nextActions=0;window.finalActions=0;window.merchantActions=0;window.emailEvents=0;window.mode='visible';
+const serial=document.querySelector('.wizard-serial-number'),next=document.querySelector('#next'),entryStep=document.querySelector('#entry-step'),emailStep=document.querySelector('#email-step'),submit=document.querySelector('[name=commit]'),manual=document.querySelector('#manual');
+for(const name of ['input','change','keydown'])emailStep.addEventListener(name,()=>window.emailEvents++);
+function advance(hidden){{entryStep.classList.remove('step_active');entryStep.hidden=hidden;serial.readOnly=true;next.hidden=true;emailStep.hidden=false;emailStep.classList.add('step_active');}}
+next.addEventListener('click',()=>{{window.nextActions++;if(window.mode==='challenge'){{const frame=document.createElement('iframe');frame.title='recaptcha challenge';frame.id='fixture-challenge';document.body.append(frame);manual.hidden=false;return;}}advance(window.mode==='hidden');}});
+manual.addEventListener('click',()=>{{document.querySelector('#fixture-challenge').remove();manual.hidden=true;advance(true);}});
+submit.addEventListener('click',()=>{{window.finalActions++;document.querySelector('main').outerHTML={json.dumps(success_main)};document.querySelector('main').addEventListener('click',()=>window.merchantActions++);}});
+</script></body>"""
+        context.route("**/*",lambda route:route.fulfill(status=200,content_type="text/html",body=wizard if route.request.url==entry else success) if route.request.url in (entry,URL) else route.abort())
+        def seed(url=URL,mode="processing"):
+            page.goto(url)
+            page.bring_to_front()
+            page.evaluate("""([p,code,other,mode])=>{localStorage.clear();const first={id:'fixture-row',code,state:'processing',created:1,updated:1},second={id:'next-row',code:other,state:'queued',created:2,updated:2};let a={id:first.id,code,phase:'processing',ts:1};const q=[first,second];if(mode==='queued'){first.state='queued';a=null;}if(mode==='pending'||mode==='flag'){first.state='pending';first.submitted=1;a.phase='submitted';}if(mode==='flag'){first.v154Flag={version:1,kind:'unknown',row:{...first},active:JSON.stringify(a)};first.state='duplicate';a=null;}if(mode==='wrong-active'){a.code=other;}if(mode==='other-pending'){second.state='pending';second.submitted=2;}if(mode==='duplicate'){q.push({...first,id:'third'});}if(mode==='history-conflict'){localStorage.setItem(p+'history',JSON.stringify([{code,giftKey:'wrong'}]));}if(a)localStorage.setItem(p+'active',JSON.stringify(a));localStorage.setItem(p+'queue',JSON.stringify(q));localStorage.setItem(p+'email','fixture@example.invalid');localStorage.setItem(p+'auto','false');if(document.querySelector('.wizard-serial-number'))document.querySelector('.wizard-serial-number').value=code;}""",[prefix,CODE,OTHER,mode])
+        def cache():
+            return page.evaluate("p=>Object.fromEntries(['queue','active','history','giftcards','email','auto'].map(n=>[n,localStorage.getItem(p+n)]))",prefix)
+        def load(v):
+            page.evaluate(scripts[v])
+            page.wait_for_function("v=>window.__BS_REWARDS__?.version===v",arg=v)
+        def idle():
+            page.wait_for_function("p=>localStorage.getItem(p+'lock')===null&&!document.querySelector('#bsplay').classList.contains('running')&& !['Stopping…','Cancel verification'].includes(document.querySelector('#bsplay').textContent)",arg=prefix,timeout=40000)
+        def review(accept=True):
+            def decide(d):
+                d.accept() if accept else d.dismiss()
+            page.on("dialog",decide)
+            try:
+                page.locator("#bsplay").click()
+                idle()
+            finally:
+                page.remove_listener("dialog",decide)
+        def captured(before):
+            assert_captured(page)
+            data=cache()
+            q=json.loads(data["queue"])
+            assert q[1]==json.loads(before["queue"])[1]
+            assert data["email"]==before["email"] and data["auto"]==before["auto"]
+            assert json.loads(data["history"])[0]["giftKey"]==json.loads(data["giftcards"])[0]["key"]
+        # Explicit same acceptance assertions against the frozen baseline:
+        # confirmation is not captured, and a separate visible email step
+        # prevents progression even though the original exact code is visible.
+        seed()
+        before=cache()
+        load("15.5")
+        review()
+        assert cache()==before and page.evaluate("window.merchantActions===0")
+        try:
+            captured(before)
+        except (AssertionError,TypeError,KeyError):
+            print("v15.5 expected FAIL: manual processing confirmation capture",flush=True)
+        else:
+            raise AssertionError("baseline unexpectedly passed confirmation acceptance")
+        seed(entry)
+        before=cache()
+        load("15.5")
+        review()
+        assert page.evaluate("window.nextActions===1&&window.finalActions===0&&document.querySelector('#email-step').classList.contains('step_active')")
+        try:
+            assert page.evaluate("window.finalActions===1")
+        except AssertionError:
+            print("v15.5 expected FAIL: distinct active-step progression",flush=True)
+        else:
+            raise AssertionError("baseline unexpectedly passed separate-stage acceptance")
+        # Candidate direct exact visible confirmation, including interrupted
+        # pre-final lineage, queued/manual, pending, and explicitly isolated flag.
+        for mode in ("processing","queued","pending","flag","retained-root"):
+            seed(mode=mode)
+            if mode=="retained-root":
+                page.evaluate("""()=>{const root=document.createElement('div');root.className='bcr-redemption';root.hidden=true;root.innerHTML='<form id="new_workflow_data"><div class="step step_active"><input class="wizard-serial-number"></div></form>';document.body.prepend(root);}""")
+            page.evaluate("""()=>{for(const name of ['mousedown','input','change','keydown','submit'])document.querySelector('main').addEventListener(name,()=>window.merchantActions++);}""")
+            before=cache()
+            load("15.6")
+            idle()
+            assert cache()==before and page.evaluate("window.merchantActions===0"),mode
+            assert page.locator("#bsplay").inner_text()=="Capture / Verify result"
+            review(False)
+            assert cache()==before
+            review()
+            captured(before)
+            verified=cache()
+            review()
+            assert cache()==verified and page.evaluate("window.merchantActions===0")
+            if mode=="flag":
+                assert json.loads(verified["queue"])[0]["v154Flag"]==json.loads(before["queue"])[0]["v154Flag"]
+        # Distinct active email step with the original exact visible readonly
+        # serial still present: only the observed bound Next may establish it.
+        seed(entry)
+        before=cache()
+        load("15.6")
+        review()
+        assert page.evaluate("window.nextActions===1&&window.finalActions===1")
+        captured(before)
+        assert json.loads(cache()["queue"])[0]["v154Retry"]==1
+        # Ordinary manual challenge advances the merchant to a separate step
+        # where the serial is hidden. No inferred lineage, email or final event.
+        seed(entry)
+        page.evaluate("window.mode='challenge'")
+        before=cache()
+        load("15.6")
+        review()
+        page.wait_for_selector("#fixture-challenge",state="visible")
+        paused=cache()
+        page.locator("#manual").click()
+        review()
+        assert cache()==paused and page.evaluate("window.nextActions===1&&window.finalActions===0&&window.emailEvents===0")
+        assert json.loads(paused["queue"])[0]["v154Retry"]==1
+        page.locator("[name=commit]").click()
+        assert page.evaluate("window.finalActions===1")
+        review()
+        captured(before)
+        assert page.evaluate("window.finalActions===1&&window.nextActions===1")
+        assert json.loads(cache()["queue"])[0]["v154Retry"]==1
+        # Hidden source during observed Next also stops without automation.
+        seed(entry)
+        page.evaluate("window.mode='hidden'")
+        load("15.6")
+        review()
+        assert page.evaluate("window.nextActions===1&&window.finalActions===0&&window.emailEvents===0")
+        # Final intent is checked again after the pre-click mousedown.
+        seed(entry)
+        load("15.6")
+        page.evaluate("""p=>document.querySelector('[name=commit]').addEventListener('mousedown',()=>{const a=JSON.parse(localStorage.getItem(p+'active'));a.ts++;localStorage.setItem(p+'active',JSON.stringify(a));})""",prefix)
+        review()
+        assert page.evaluate("window.nextActions===1&&window.finalActions===0")
+        assert json.loads(cache()["queue"])[0]["state"]=="pending"
+        # Visible confirmation cannot authorize a conflicting or ambiguous write.
+        for mode in ("wrong-active","other-pending","duplicate","history-conflict","wrong-source","hidden-source","ambiguous-source","multiple-confirmation","active-challenge","foreign-campaign","host","legacy-lock","shared-lock","changed-context","changed-cache"):
+            seed(mode=mode)
+            load("15.6")
+            if mode=="wrong-source": page.locator("#eligible").evaluate("(el,code)=>el.textContent='Eligible Card: '+code",OTHER)
+            if mode=="hidden-source": page.locator("#eligible").evaluate("el=>el.hidden=true")
+            if mode=="ambiguous-source": page.locator("#eligible").evaluate("(el,code)=>el.textContent+=' Eligible Card: '+code",OTHER)
+            if mode=="multiple-confirmation": page.evaluate("()=>document.body.append(document.querySelector('.confirmation-block').cloneNode(true))")
+            if mode=="active-challenge": page.evaluate("()=>{const frame=document.createElement('iframe');frame.title='recaptcha challenge';document.body.append(frame);}")
+            if mode=="foreign-campaign": page.evaluate("document.body.dataset.slug='CA1126OTHER'")
+            if mode=="host": page.evaluate("()=>{const el=document.createElement('div');el.id='rewards-companion-dev';document.body.append(el)}")
+            if mode=="legacy-lock": page.evaluate("p=>localStorage.setItem(p+'lock',JSON.stringify({tab:'other',ts:1}))",prefix)
+            if mode=="shared-lock":
+                page.evaluate("()=>{navigator.locks.request('bs_rewards:companion:data-v1',()=>new Promise(r=>window.releaseFixture=r));}")
+                page.wait_for_function("typeof window.releaseFixture==='function'")
+            if mode=="changed-context": page.evaluate("""()=>{const digest=crypto.subtle.digest.bind(crypto.subtle);crypto.subtle.digest=async(...args)=>{const h=await digest(...args);document.querySelector('#eligible').textContent='Eligible Card: changed';return h;};}""")
+            if mode=="changed-cache": page.evaluate("""p=>{const digest=crypto.subtle.digest.bind(crypto.subtle);crypto.subtle.digest=async(...args)=>{const h=await digest(...args);const q=JSON.parse(localStorage.getItem(p+'queue'));q[1].note='external change';localStorage.setItem(p+'queue',JSON.stringify(q));return h;};}""",prefix)
+            before=cache()
+            if mode=="legacy-lock":
+                page.once("dialog",lambda d:d.accept())
+                page.locator("#bsplay").click()
+                page.wait_for_timeout(150)
+            else: review()
+            after=cache()
+            if mode=="changed-cache":
+                assert all(after[k]==before[k] for k in ("active","history","giftcards","email","auto"))
+                assert json.loads(after["queue"])[1]["note"]=="external change"
+            else: assert after==before,mode
+            assert page.evaluate("window.merchantActions===0"),mode
+            if mode=="shared-lock": page.evaluate("releaseFixture()")
+        for field in ("giftcards","history","queue","active"):
+            for mode in ("throw","ignore"):
+                seed()
+                before=cache()
+                load("15.6")
+                page.evaluate(CAPTURE_FAULT,[field,mode])
+                review()
+                assert page.evaluate("window.merchantActions===0")
+                if field!="active": assert cache()["active"]==before["active"]
+                page.evaluate("restoreCaptureWrite()")
+                review()
+                captured(before)
+        print("v15.6 distinct active steps, manual challenge/fallback, exact queued/processing/pending/flagged capture, idempotence, linkage, context/ownership conflicts and eight write faults PASS",flush=True)
     finally:
         browser.close()
