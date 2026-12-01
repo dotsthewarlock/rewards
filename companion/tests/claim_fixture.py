@@ -1318,7 +1318,7 @@ window.nextClaims=0;window.finalActions=0;window.nextActions=0;{install}
 function step(from,to){{from.hidden=true;from.classList.remove('step_active');to.hidden=false;to.classList.add('step_active');}}
 const welcome=document.querySelector('#welcome'),entry=document.querySelector('#entry'),email=document.querySelector('#email');
 welcome.querySelector('button').onclick=()=>step(welcome,entry);
-entry.querySelector('button').onclick=()=>{{window.nextActions++;entry.querySelector('input').readOnly=true;step(entry,email);}};
+entry.querySelector('button').onclick=()=>{{window.nextActions++;entry.querySelector('input').readOnly=true;step(entry,email);if(window.keepSource)entry.hidden=false;}};
 email.querySelector('button').onclick=()=>{{window.finalActions++;showSuccess();}};
 </script></body>"""
         context.route("**/*",lambda route:route.fulfill(status=200,content_type="text/html",body=wizard if route.request.url==entry else success) if route.request.url in (URL,entry) else route.abort())
@@ -1366,6 +1366,7 @@ email.querySelector('button').onclick=()=>{{window.finalActions++;showSuccess();
         page.wait_for_function("document.querySelector('#workflow_data_email').value==='fixture@example.invalid'&&document.querySelector('#bsplay').textContent.includes('Start / Resume')",timeout=15000)
         assert page.evaluate("window.nextActions===1&&window.finalActions===0&&document.querySelector('#entry').hidden")
         assert not page.locator("#workflow_data_terms_of_service").is_checked()
+        page.evaluate("window.__BS_REWARDS__.stop()")
         page.locator("#workflow_data_terms_of_service").check()
         page.locator("[name=commit]").click()
         idle("Continue")
@@ -1373,6 +1374,14 @@ email.querySelector('button').onclick=()=>{{window.finalActions++;showSuccess();
         assert json.loads(after["queue"])[0]["state"]=="complete" and json.loads(after["queue"])[1:]==json.loads(before["queue"])[1:]
         assert after["active"] is None and page.evaluate("window.finalActions===1&&window.nextClaims===0")
         assert not dialogs
+        # Previously supported visible-source flow still submits only through the existing intent gate.
+        seed(entry,"held")
+        page.evaluate("window.keepSource=true")
+        load()
+        page.locator("#bsplay").click()
+        idle("Continue")
+        assert page.evaluate("window.finalActions===1&&window.nextClaims===0") and not dialogs
+        assert json.loads(cache()["queue"])[0]["state"]=="complete" and cache()["active"] is None
         for mode in ("conflict","lock"):
             seed(mode=mode)
             before=cache()

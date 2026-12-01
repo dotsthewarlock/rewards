@@ -1854,20 +1854,16 @@
     return target;
   }
 
-  // A completed row plus visible matching reward/history is a UI hint only.
-  // The continuation effect reuses the full cached-only persistence validator.
+  // Display completion only after the existing checked capture succeeds.
+  // Continue still revalidates the exact current snapshot at the effect boundary.
   function completedConfirmation(state=recoverySnapshot(currentSlug)) {
-    if (!state.raw) return null;
+    const last=APPCTL.lastConfirmation;
+    if (!state.raw||!last?.evidence||last.root!==PAGE.successRoot()||
+        last.evidence.giftcards!==state.raw.giftcards||last.evidence.history!==state.raw.history) return null;
     const scraped=DOM.successGiftCard();
-    if (!scraped.ok) return null;
+    if (!scraped.ok||JSON.stringify(scraped.card)!==last.fingerprint) return null;
     const card=scraped.card,target=confirmationTarget(state,card.sourceRedemptionCode);
-    if (target?.state!=='complete'||state.active?.id===target.id) return null;
-    const k=GIFTS.dedupeKey(card);
-    const gifts=JSON.parse(state.raw.giftcards||'[]'),history=JSON.parse(state.raw.history||'[]');
-    if (gifts.filter(g=>g.sourceRedemptionCode===target.code||GIFTS.dedupeKey(g)===k).length!==1||
-        !gifts.some(g=>g.sourceRedemptionCode===target.code&&GIFTS.dedupeKey(g)===k&&GIFTS.valid(g)&&g.slug===currentSlug&&upper(g.cardMerchant)===upper(card.cardMerchant)&&g.valueRecent===card.valueRecent)||
-        history.filter(h=>h.code===target.code||h.giftKey===k).length!==1||!history.some(h=>h.code===target.code&&h.giftKey===k)) return null;
-    return {card,target};
+    return target?.state==='complete'&&target.id===last.targetId&&state.active?.id!==target.id?{card,target}:null;
   }
 
   const canContinue=()=>{const state=recoverySnapshot(currentSlug);return !state.blocked&&!state.active&&!!QUEUE.next(currentSlug);};
@@ -1955,7 +1951,7 @@
         {...row,state:'complete',note:explicitRecovery?RECOVERY_VERIFIED:'Confirmed redemption success + gift card captured',updated:ts}:row));
       if (active&&(!visibleRecovery||active.id===target?.id)) write('active',null);
       if (!current()) return fail('Capture persistence uncertain');
-      return {ok:true,card,successCode:code,giftResult:{ok:true,added:!sameGift.length,row:reward},target,reconciled:!!target};
+      return {ok:true,card,successCode:code,giftResult:{ok:true,added:!sameGift.length,row:reward},target,reconciled:!!target,evidence:{giftcards:raw.giftcards,history:raw.history}};
     } catch (_) { return fail('Capture persistence uncertain'); }
   }
 
@@ -1970,7 +1966,7 @@
     // attempt per recognized result; a failed capture remains explicitly retryable.
     lastConfirmation:null,
     async observeConfirmation(retry=false) {
-      if (competingEngine()||APPCTL.waking||APPCTL.busy||APPCTL.running||APPCTL.verifying||(!retry&&APPCTL.stopRequested)) return;
+      if (competingEngine()||APPCTL.waking||APPCTL.busy||APPCTL.running||APPCTL.verifying) return;
       if (!DOM.done()) {
         if (APPCTL.lastConfirmation) { APPCTL.lastConfirmation=null; UI.play(); }
         return;
@@ -1980,7 +1976,6 @@
       if (!scraped.ok) { UI.play(); return; }
       const root=PAGE.successRoot(),fingerprint=JSON.stringify(scraped.card),last=APPCTL.lastConfirmation;
       if (!retry&&last?.root===root&&last.fingerprint===fingerprint) return;
-      APPCTL.lastConfirmation={root,fingerprint};
       return APPCTL.verifyPending();
     },
 
@@ -2035,9 +2030,10 @@
       const url=location.href,visibleSuccess=merchantStage()==='confirmation',root=visibleSuccess?PAGE.successRoot():PAGE.form();
       const scraped=visibleSuccess?DOM.successGiftCard():null;
       let target=initial.target;
-      const refuse=(reason)=>UI.status((visibleSuccess?'Confirmation not captured — '+(reason||'exact identity, ownership or context unavailable')+'. Queue preserved; no retry.':'Pending outcome unresolved — preserve queue; check merchant confirmation, email or support. No retry.'),'pending');
+      const refuse=(reason)=>{UI.status((visibleSuccess?'Confirmation not captured — '+(reason||'exact identity, ownership or context unavailable')+'. Queue preserved; no claim retry.':'Pending outcome unresolved — preserve queue; check merchant confirmation, email or support. No retry.'),'pending');UI.play();};
       if (visibleSuccess) {
         if (!scraped?.ok) return refuse(scraped?.reason||'unrecognized result');
+        APPCTL.lastConfirmation={root,fingerprint:JSON.stringify(scraped.card)};
         target=confirmationTarget(initial,scraped.card.sourceRedemptionCode);
       } else if (fromFlag) {
         if (initial.blocked||!initial.raw) return refuse();
@@ -2068,13 +2064,14 @@
           if (!unchangedRecovery(slug,initial)||!valid()) return refuse();
           const result=await persistCapture(card,target,valid,!visibleSuccess,true,visibleSuccess);
           if (!result.ok) return refuse(result.reason);
-          if (visibleSuccess) captureStatus();
+          if (visibleSuccess) { Object.assign(APPCTL.lastConfirmation,{evidence:result.evidence,targetId:target.id}); captureStatus(); }
           else UI.status('Exact reward verified. Queue preserved — use Start / Resume only when ready.','ok');
         });
       } catch (_) { refuse(); }
       finally {
         if (acquired) LOCK.release(slug);
         APPCTL.verifying=false; UI.play(); UI.counts();
+        await APPCTL.observeConfirmation();
       }
     },
 
@@ -2389,7 +2386,7 @@
           UI.status(`Preparing submission …${cur.slice(-4)}…`, 'pending');
           await sleep(jitter());
           if (!APPCTL.running||APPCTL.stopRequested||!ownsLegacy(currentSlug)) return false;
-          if (!identity(true)||!lineage()||!successVisible(binding?.serial)||(!binding.emailStep.contains(binding.serial)&&!binding.serial.readOnly)) return refuseIdentity();
+          if (!identity(true)||!lineage()||!binding?.emailStep||!successVisible(binding.serial)||(!binding.emailStep.contains(binding.serial)&&!binding.serial.readOnly)) return refuseIdentity();
           if (CAP.challengeVisible()) continue;
 
           const submit = DOM.submit();
