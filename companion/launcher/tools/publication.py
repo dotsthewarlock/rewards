@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Explicit, two-phase Dev-only publication. No push, credentials or Stable promotion."""
 import argparse
+import base64
+from concurrent.futures import ThreadPoolExecutor
+import sys
 import hashlib
 import io
 from html.parser import HTMLParser
@@ -28,18 +31,6 @@ RECOVERY = {"version":"15.4","path":"companion/launcher/releases/15.4/Redeem_Pre
 RECOVERY_BLOB = "6db6b3fa8aff53355362d9a3e206534ce6d7cc20"
 RESUME = {"version":"15.5","path":"companion/launcher/releases/15.5/Redeem_Prepaid_Rewards_v15.5.js","sha256":"82f88832b0a8713b306cb824487bbf9a6eefb2a605cdf108fce0ae5714778722"}
 RESUME_BLOB = "084426b4c40d325aff7e9a512e3972443af8a12e"
-TESTING_156 = {"version":"15.6","path":"companion/launcher/releases/15.6/Redeem_Prepaid_Rewards_v15.6.js","sha256":"37a9df7aec45bfbeafba3fe3af344440b191b3e14bde9eeb981a2b588f13a3e5"}
-TESTING_156_BLOB = "73d23ebee5a69b658600ec27405c62a8ce6354cd"
-TESTING_156_FILES = ("companion/launcher/releases/15.6/bookmarklet.txt", "companion/launcher/releases/15.6/index.html")
-TESTING_157 = {"version":"15.7","path":"companion/launcher/releases/15.7/Redeem_Prepaid_Rewards_v15.7.js","sha256":"da9892e6ef64fcf7d95521ec6b1522e747e0aff6869073cbcee51774da9e0bce"}
-TESTING_157_BLOB = "fe0201075ca5ffc4e3099bb76dc4aa44598e0c12"
-TESTING_157_FILES = ("companion/launcher/releases/15.7/bookmarklet.txt", "companion/launcher/releases/15.7/index.html")
-TESTING_158 = {"version":"15.8","path":"companion/launcher/releases/15.8/Redeem_Prepaid_Rewards_v15.8.js","sha256":"3d642563a951a8dff8cb3c5f279866511afb342368673239ba69d9c3513e2b23"}
-TESTING_158_BLOB = "df0eeb8ceb133548fdaba863273f5a554d5fb810"
-TESTING_158_FILES = ("companion/launcher/releases/15.8/bookmarklet.txt", "companion/launcher/releases/15.8/index.html")
-TESTING_159 = {"version":"15.9","path":"companion/launcher/releases/15.9/Redeem_Prepaid_Rewards_v15.9.js","sha256":"d7c10cffd599d70af4cb12a414839a94a884071d3b216e1776c2c2722c3ebaba"}
-TESTING_159_BLOB = "a53659b85e1dbdf83dfcef09c3bef9304a05f1c9"
-TESTING_159_FILES = ("companion/launcher/releases/15.9/bookmarklet.txt", "companion/launcher/releases/15.9/index.html")
 LIMIT = 20 * 1024 * 1024
 EVIDENCE_LIMIT = 16 * 1024
 BASELINE = "0033e6f0366d4850ae13d83bea8fb934ac6d99e5"
@@ -87,6 +78,178 @@ def check_run(run, artifact, commit, run_id):
             artifact.get("workflow_run",{}).get("head_branch")=="companion-dev" and
             re.fullmatch(r"sha256:[a-f0-9]{64}",artifact.get("digest","")) and
             0<artifact.get("size_in_bytes",0)<=LIMIT, "Exact non-expired artifact required")
+
+# Testing releases are append-only data, never channel pins.
+CATALOG = BASE+"testing-catalog.json"
+TEMPLATES = Path(__file__).resolve().parent
+def blob_id(data):
+    return hashlib.sha1(b"blob "+str(len(data)).encode()+b"\0"+data).hexdigest()
+
+def testing_paths(version):
+    require(isinstance(version,str) and re.fullmatch(r"15\.[1-9][0-9]*",version) and int(version.split(".")[1])>=6,"Invalid testing version")
+    folder=BASE+"releases/"+version+"/"
+    return folder+"Redeem_Prepaid_Rewards_v"+version+".js",folder+"bookmarklet.txt",folder+"index.html"
+
+def validate_catalog(data):
+    require(isinstance(data,dict) and set(data)=={"schema","releases"} and type(data["schema"]) is int and data["schema"]==1 and isinstance(data["releases"],list) and len(data["releases"])>=4,"Invalid testing catalog")
+    for i,e in enumerate(data["releases"],6):
+        require(isinstance(e,dict) and set(e)=={"version","blob","sha256","commit","run","authority","bookmarkletSha256","pageSha256"} and e["version"]=="15."+str(i) and valid_id(e["run"]),"Invalid or nonsequential testing entry")
+        for key in ("blob","commit","authority"):
+            require(isinstance(e[key],str) and re.fullmatch(r"[a-f0-9]{40}",e[key]),"Invalid testing identity")
+        for key in ("sha256","bookmarkletSha256","pageSha256"):
+            require(isinstance(e[key],str) and re.fullmatch(r"[a-f0-9]{64}",e[key]),"Invalid testing digest")
+    return data["releases"]
+
+def render_testing(version, sha256, commit):
+    testing_paths(version)
+    require(re.fullmatch(r"[a-f0-9]{64}",sha256) and re.fullmatch(r"[a-f0-9]{40}",commit),"Invalid render identity")
+    result=[]
+    for name in ("testing-bookmarklet.template","testing-page.template"):
+        text=(TEMPLATES/name).read_text(encoding="utf-8")
+        text=text.replace("@VERSION@",version).replace("@SHA256@",sha256).replace("@COMMIT@",commit)
+        require(not re.search(r"@[A-Z]+@",text),"Unresolved template token")
+        result.append(text.encode("utf-8"))
+    return tuple(result)
+
+def testing_catalog(repo):
+    path=repo/CATALOG
+    # The old isolated Stable/Dev fixtures contain no testing releases.
+    present=set()
+    for folder in (repo/(BASE+"releases")).glob("15.*"):
+        if folder.is_dir() and re.fullmatch(r"15\.[0-9]+",folder.name) and int(folder.name.split(".")[1])>=6:
+            present.add(folder.name)
+    if not path.is_file():
+        require(not present,"Testing catalog missing")
+        return []
+    entries=validate_catalog(load(path.read_bytes()))
+    require(present=={e["version"] for e in entries},"Testing directory/catalog mismatch")
+    for e in entries:
+        paths=testing_paths(e["version"])
+        require(set(p.name for p in (repo/paths[0]).parent.iterdir())=={Path(p).name for p in paths},"Unexpected testing files")
+        for p,h in zip(paths,(e["sha256"],e["bookmarkletSha256"],e["pageSha256"])):
+            target=repo/p
+            require(target.is_file() and not target.is_symlink() and digest(target.read_bytes())==h,"Testing asset missing or changed: "+p)
+        source=(repo/paths[0]).read_bytes()
+        require(0<len(source)<=200000 and blob_id(source)==e["blob"],"Testing source blob mismatch")
+        source.decode("utf-8")
+        if int(e["version"].split(".")[1])>=10:
+            b,h=render_testing(e["version"],e["sha256"],e["commit"])
+            require((repo/paths[1]).read_bytes()==b and (repo/paths[2]).read_bytes()==h,"Testing access is not deterministic")
+    for pin in (MAINTENANCE,CORRECTION,HOTFIX,RECOVERY,RESUME):
+        require((repo/pin["path"]).is_file() and digest((repo/pin["path"]).read_bytes())==pin["sha256"],"Testing rollback missing or changed")
+    return entries
+
+def remote_file(commit,path):
+    item=load(api("contents/"+path+"?ref="+commit))
+    require(item.get("type")=="file" and item.get("encoding")=="base64","Expected exact repository file")
+    data=base64.b64decode("".join(item["content"].split()),validate=True)
+    require(item.get("sha")==blob_id(data),"Repository blob identity mismatch")
+    return data
+
+def check_testing_evidence(e):
+    """Repository-owned Master acceptance and exact successful functional CI; no build."""
+    run=load(api("actions/runs/"+str(e["run"])))
+    require(run.get("id")==e["run"] and run.get("head_sha")==e["commit"] and
+            run.get("head_branch") in ("companion-functional-dev","companion-dev") and run.get("event")=="push" and
+            run.get("path")==".github/workflows/companion-browser.yml" and run.get("status")=="completed" and run.get("conclusion")=="success" and
+            run.get("repository",{}).get("full_name")==REPO and run.get("head_repository",{}).get("full_name")==REPO,"Testing functional CI identity mismatch")
+    jobs=load(api("actions/runs/"+str(e["run"])+"/jobs?per_page=100"))["jobs"]
+    require(any(j.get("name")=="browser" and j.get("conclusion")=="success" and any(s.get("conclusion")=="success" and s.get("name") in ("Focused maintenance browser regression","Run python companion/tests/browser_test.py") for s in j.get("steps",[])) for j in jobs),"No successful functional browser evidence")
+    for left,right in ((e["commit"],e["authority"]),(e["authority"],"companion-dev")):
+        relation=load(api("compare/"+left+"..."+right))
+        require(relation.get("status") in ("ahead","identical"),"Acceptance ancestry mismatch")
+    path="companion/maintenance/Redeem_Prepaid_Rewards_v"+e["version"]+".js"
+    source=remote_file(e["commit"],path)
+    require(0<len(source)<=200000 and blob_id(source)==e["blob"] and digest(source)==e["sha256"] and remote_file(e["authority"],path)==source,"Accepted source mismatch")
+    record=remote_file(e["authority"],"companion/README.md").decode("utf-8")
+    require(any("Master" in line and "accept" in line.lower() and all(str(e[k]) in line for k in ("version","commit","blob","sha256","run")) for line in record.splitlines()),"Missing exact Master acceptance record")
+    return source
+
+def new_testing_entry(version,commit,run,authority,source):
+    b,h=render_testing(version,digest(source),commit)
+    return dict(version=version,blob=blob_id(source),sha256=digest(source),commit=commit,run=run,authority=authority,bookmarkletSha256=digest(b),pageSha256=digest(h))
+
+def prepare_testing(args):
+    repo=checkout()
+    manifest(repo)
+    entries=testing_catalog(repo)
+    require(entries and args.version=="15."+str(len(entries)+6),"Next immutable version required")
+    require(all(re.fullmatch(r"[a-f0-9]{40}",s) for s in (args.commit,args.authority)) and valid_id(args.run),"Exact acceptance identifiers required")
+    source=remote_file(args.commit,"companion/maintenance/Redeem_Prepaid_Rewards_v"+args.version+".js")
+    entry=new_testing_entry(args.version,args.commit,args.run,args.authority,source)
+    require(check_testing_evidence(entry)==source,"Accepted source changed")
+    b,h=render_testing(args.version,entry["sha256"],args.commit)
+    paths=testing_paths(args.version)
+    folder=(repo/paths[0]).parent
+    require(not folder.exists(),"Immutable version directory already exists")
+    with tempfile.TemporaryDirectory(dir=folder.parent) as tmp:
+        stage=Path(tmp)/"new";stage.mkdir()
+        for p,data in zip(paths,(source,b,h)):(stage/Path(p).name).write_bytes(data)
+        stage.rename(folder)
+    target=repo/CATALOG
+    tmp=target.with_suffix(".tmp")
+    tmp.write_bytes(json_bytes({"schema":1,"releases":[*entries,entry]}));tmp.replace(target)
+    print("Prepared exact testing source, access and catalog only:",folder)
+
+def release_scope(old,new,changes):
+    """Pure classification; no fast path for trust, tests, pin or ambiguous changes."""
+    require(new[:len(old)]==old,"Prior catalog entries cannot change or disappear")
+    for p,status in changes.items():
+        require(not (p.startswith(BASE+"releases/") and status!="A"),"Published release assets cannot change: "+p)
+    added=new[len(old):]
+    if len(added)!=1:return "full"
+    allowed={CATALOG:"M",**{p:"A" for p in testing_paths(added[0]["version"])}}
+    meaningful={p:s for p,s in changes.items() if not p.endswith(".md") or p.startswith(BASE+"releases/")}
+    return "fast" if meaningful==allowed else "full"
+
+def git_changes(base,head):
+    parts=cmd("git","diff","--name-status","--no-renames","-z",base,head).decode().split("\0")
+    require(parts[-1]=="" and (len(parts)-1)%2==0,"Ambiguous release diff")
+    return {parts[i+1]:parts[i] for i in range(0,len(parts)-1,2)}
+
+def reusable_ci(head):
+    runs=load(api("actions/runs?head_sha="+head+"&branch=launcher-dev&event=push&per_page=100"))["workflow_runs"]
+    for run in runs:
+        if not (run.get("head_sha")==head and run.get("head_branch")=="launcher-dev" and run.get("event")=="push" and
+                run.get("path")==".github/workflows/launcher-browser.yml" and run.get("status")=="completed" and run.get("conclusion")=="success" and
+                run.get("repository",{}).get("full_name")==REPO and run.get("head_repository",{}).get("full_name")==REPO):continue
+        jobs=load(api("actions/runs/"+str(run["id"])+"/jobs?per_page=100"))["jobs"]
+        if any(j.get("name")=="launcher" and j.get("conclusion")=="success" and any(s.get("name")=="Select release scope" and s.get("conclusion")=="success" for s in j.get("steps",[])) for j in jobs):
+            print("Reusing exact launcher-dev CI "+str(run["id"]),file=sys.stderr)
+            return True
+    return False
+
+def select_scope(args):
+    started=time.monotonic()
+    require(re.fullmatch(r"[a-f0-9]{40}",args.head) and re.fullmatch(r"[a-f0-9]{40}",args.base) and git("rev-parse","HEAD")==args.head,"Exact checkout/base required")
+    git("merge-base","--is-ancestor",args.base,args.head)
+    if args.branch=="main" and reusable_ci(args.head):
+        print("reuse");return
+    repo=Path(git("rev-parse","--show-toplevel"))
+    manifest(repo)
+    new=testing_catalog(repo)
+    changes=git_changes(args.base,args.head)
+    # One-time catalog migration must preserve the existing twelve hosted bytes.
+    try:
+        raw=cmd("git","show",args.base+":"+CATALOG)
+    except subprocess.CalledProcessError:
+        require(changes.get(CATALOG)=="A" and len(new)==4,"Missing previous catalog")
+        for e in new:
+            for p,h in zip(testing_paths(e["version"]),(e["sha256"],e["bookmarkletSha256"],e["pageSha256"])):
+                require(digest(cmd("git","show",args.base+":"+p))==h,"Migration changed prior hosted bytes")
+        mode="full"
+        # Measure a real accepted-input evidence check without republishing v15.9.
+        check_testing_evidence(new[-1])
+    else:
+        old=validate_catalog(load(raw))
+        mode=release_scope(old,new,changes)
+        for e in new[len(old):]:
+            source=check_testing_evidence(e)
+            require(source==(repo/testing_paths(e["version"])[0]).read_bytes(),"Release source differs from accepted bytes")
+    # Main without reusable evidence still qualifies fully before hosted acceptance.
+    if args.branch=="main":mode="full"
+    print("Release input validation: %.2fs; mode=%s"%(time.monotonic()-started,mode),file=sys.stderr)
+    print(mode)
 
 class PanelIdentity(HTMLParser):
     def __init__(self):
@@ -196,26 +359,7 @@ def manifest(repo):
         require(recovery.is_file() and digest(recovery.read_bytes())==RECOVERY["sha256"],"Recovery source missing or changed")
     if resume.exists() or data["stable"]==RESUME:
         require(resume.is_file() and digest(resume.read_bytes())==RESUME["sha256"],"Resume source missing or changed")
-    testing=repo/TESTING_156["path"]
-    if testing.exists() or any((repo/path).exists() for path in TESTING_156_FILES):
-        require(testing.is_file() and digest(testing.read_bytes())==TESTING_156["sha256"],"Testing v15.6 source missing or changed")
-        require(all((repo/path).is_file() for path in TESTING_156_FILES),"Testing v15.6 access missing")
-        require(all((repo/pin["path"]).is_file() and digest((repo/pin["path"]).read_bytes())==pin["sha256"] for pin in (MAINTENANCE,CORRECTION,HOTFIX,RECOVERY,RESUME)),"Testing v15.6 prior rollback missing or changed")
-    testing_next=repo/TESTING_157["path"]
-    if testing_next.exists() or any((repo/path).exists() for path in TESTING_157_FILES):
-        require(testing_next.is_file() and digest(testing_next.read_bytes())==TESTING_157["sha256"],"Testing v15.7 source missing or changed")
-        require(all((repo/path).is_file() for path in TESTING_157_FILES),"Testing v15.7 access missing")
-        require(testing.is_file() and digest(testing.read_bytes())==TESTING_156["sha256"] and all((repo/path).is_file() for path in TESTING_156_FILES),"Testing v15.6 rollback missing or changed")
-    testing_latest=repo/TESTING_158["path"]
-    if testing_latest.exists() or any((repo/path).exists() for path in TESTING_158_FILES):
-        require(testing_latest.is_file() and digest(testing_latest.read_bytes())==TESTING_158["sha256"],"Testing v15.8 source missing or changed")
-        require(all((repo/path).is_file() for path in TESTING_158_FILES),"Testing v15.8 access missing")
-        require(testing_next.is_file() and digest(testing_next.read_bytes())==TESTING_157["sha256"] and all((repo/path).is_file() for path in TESTING_157_FILES),"Testing v15.7 rollback missing or changed")
-    testing_159=repo/TESTING_159["path"]
-    if testing_159.exists() or any((repo/path).exists() for path in TESTING_159_FILES):
-        require(testing_159.is_file() and digest(testing_159.read_bytes())==TESTING_159["sha256"],"Testing v15.9 source missing or changed")
-        require(all((repo/path).is_file() for path in TESTING_159_FILES),"Testing v15.9 access missing")
-        require(testing_latest.is_file() and digest(testing_latest.read_bytes())==TESTING_158["sha256"] and all((repo/path).is_file() for path in TESTING_158_FILES),"Testing v15.8 rollback missing or changed")
+    testing_catalog(repo)
     for path,expected in FROZEN.items():
         require(digest((repo/path).read_bytes())==expected, "Frozen artifact changed: "+path)
     verify_entry(data.get("dev",{}),"dev")
@@ -313,18 +457,8 @@ def activate(args):
     for pin in (MAINTENANCE,CORRECTION,HOTFIX,RECOVERY,RESUME):
         if (repo/pin["path"]).is_file():hosted(pin["path"],pin["sha256"])
     previous=current["dev"]
-    if (repo/TESTING_156["path"]).is_file():
-        hosted(TESTING_156["path"],TESTING_156["sha256"])
-        for path in TESTING_156_FILES:hosted(path,digest((repo/path).read_bytes()))
-    if (repo/TESTING_157["path"]).is_file():
-        hosted(TESTING_157["path"],TESTING_157["sha256"])
-        for path in TESTING_157_FILES:hosted(path,digest((repo/path).read_bytes()))
-    if (repo/TESTING_158["path"]).is_file():
-        hosted(TESTING_158["path"],TESTING_158["sha256"])
-        for path in TESTING_158_FILES:hosted(path,digest((repo/path).read_bytes()))
-    if (repo/TESTING_159["path"]).is_file():
-        hosted(TESTING_159["path"],TESTING_159["sha256"])
-        for path in TESTING_159_FILES:hosted(path,digest((repo/path).read_bytes()))
+    for e in testing_catalog(repo):
+        for p,h in zip(testing_paths(e["version"]),(e["sha256"],e["bookmarkletSha256"],e["pageSha256"])):hosted(p,h)
     hosted(previous["path"],previous["sha256"])
     if previous.get("package"):hosted(previous["package"],previous["packageSha256"])
     hosted(c["path"],c["sha256"]);hosted(c["package"],c["packageSha256"])
@@ -353,10 +487,8 @@ def verify(repo,wait):
            "redeem/Redeem_Prepaid_Rewards.js","redeem/Redeem_Prepaid_Rewards_loader.txt"]
     for pin in (MAINTENANCE,CORRECTION,HOTFIX,RECOVERY,RESUME):
         if (repo/pin["path"]).is_file():paths.append(pin["path"])
-    if (repo/TESTING_156["path"]).is_file():paths.extend([TESTING_156["path"],*TESTING_156_FILES])
-    if (repo/TESTING_157["path"]).is_file():paths.extend([TESTING_157["path"],*TESTING_157_FILES])
-    if (repo/TESTING_158["path"]).is_file():paths.extend([TESTING_158["path"],*TESTING_158_FILES])
-    if (repo/TESTING_159["path"]).is_file():paths.extend([TESTING_159["path"],*TESTING_159_FILES])
+    if (repo/CATALOG).is_file():paths.append(CATALOG)
+    for e in testing_catalog(repo):paths.extend(testing_paths(e["version"]))
     for name in ("dev","test"):
         c=current.get(name)
         if not c:continue
@@ -386,9 +518,10 @@ def verify(repo,wait):
     expires=time.monotonic()+wait
     for attempt in range(100):
         try:
-            for path in paths:
-                expected=digest((repo/path).read_bytes());hosted(path,expected)
-                print("Hosted SHA256",expected,path,flush=True)
+            expected={path:digest((repo/path).read_bytes()) for path in paths}
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                list(pool.map(lambda p:hosted(p,expected[p]),paths))
+            for path,h in expected.items():print("Hosted SHA256",h,path,flush=True)
             return
         except (OSError,ValueError) as err:
             if time.monotonic()>=expires:raise
@@ -401,8 +534,12 @@ def main():
     p=sub.add_parser("prepare");p.add_argument("--commit",required=True);p.add_argument("--run",required=True,type=int);p.add_argument("--checkpoint",required=True)
     p=sub.add_parser("activate");p.add_argument("--version",required=True)
     p=sub.add_parser("verify");p.add_argument("--wait",type=int,default=0)
+    p=sub.add_parser("prepare-testing");p.add_argument("--version",required=True);p.add_argument("--commit",required=True);p.add_argument("--run",required=True,type=int);p.add_argument("--authority",required=True)
+    p=sub.add_parser("scope");p.add_argument("--base",required=True);p.add_argument("--head",required=True);p.add_argument("--branch",choices=("main","launcher-dev"),required=True)
     args=parser.parse_args()
     if args.action=="prepare":prepare(args)
     elif args.action=="activate":activate(args)
+    elif args.action=="prepare-testing":prepare_testing(args)
+    elif args.action=="scope":select_scope(args)
     else:verify(Path(git("rev-parse","--show-toplevel")),max(0,min(args.wait,300)))
 if __name__=="__main__":main()

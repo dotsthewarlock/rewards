@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "releases": [
+    {
+      "version": "15.6",
+      "blob": "73d23ebee5a69b658600ec27405c62a8ce6354cd",
+      "sha256": "37a9df7aec45bfbeafba3fe3af344440b191b3e14bde9eeb981a2b588f13a3e5",
+      "commit": "8522a27099f047ec8ab1f33519de91c9f7aac71d",
+      "run": 46548759521,
+      "authority": "d7d1cd157863c39e77bb1cf8ed8ef39dcafdfd6f",
+      "bookmarkletSha256": "6aa1d6bd3df8339fae51ea42787fb04ff0129a8746e4abe75d900296bb907dc3",
+      "pageSha256": "dfafc50c56513c719b64b1f4cfc6c05e0fb6b44113d42db46f451e6e446f0115"
+    },
+    {
+      "version": "15.7",
+      "blob": "fe0201075ca5ffc4e3099bb76dc4aa44598e0c12",
+      "sha256": "da9892e6ef64fcf7d95521ec6b1522e747e0aff6869073cbcee51774da9e0bce",
+      "commit": "376180f2a2eaabe3b586e645eb251656303b8e9d",
+      "run": 46562239295,
+      "authority": "f9983da3b5ec9e6e899b54ee4c8c30be7882c4c7",
+      "bookmarkletSha256": "4c3ab3b829c952f4cb21ecb2999fe56f9ac3d68075662af899a54a2e8d5d60f1",
+      "pageSha256": "500a27638c924519945bb4fc4881699fa949b09845df1302a41f3451b1de4284"
+    },
+    {
+      "version": "15.8",
+      "blob": "df0eeb8ceb133548fdaba863273f5a554d5fb810",
+      "sha256": "3d642563a951a8dff8cb3c5f279866511afb342368673239ba69d9c3513e2b23",
+      "commit": "66844eb502eff2e8ac2c9b53268bbd33a09665f2",
+      "run": 46565872932,
+      "authority": "53f56b60b0e1887efeef717801486009b902943a",
+      "bookmarkletSha256": "9d4ef441fe2c55efdb8f3370f07cbbfd66e716c4dbcf33d7f4ae700bac95b9c9",
+      "pageSha256": "af749228a3cf8cfbfddc06c32a026762f275a40e5d7610166415276250d24753"
+    },
+    {
+      "version": "15.9",
+      "blob": "a53659b85e1dbdf83dfcef09c3bef9304a05f1c9",
+      "sha256": "d7c10cffd599d70af4cb12a414839a94a884071d3b216e1776c2c2722c3ebaba",
+      "commit": "feda8461f34d9a51e20997457f24030f692f1e16",
+      "run": 46570061027,
+      "authority": "d79546e01948ce64234386ca757b7b09b2366d8c",
+      "bookmarkletSha256": "4796f9c82a4309bb94992ab3e065c3c622be42efae209f263b3e96683d199379",
+      "pageSha256": "8a85af13748b8611ae62f2a720a8260bd722ae7082182a7ef7e0aac81f301b9e"
+    }
+  ]
+}
