@@ -853,7 +853,7 @@
         const page=PAGE.successRoot();
         if (!page||!PAGE.successFingerprintOK()||PAGE.slug()!==currentSlug) return fail('Unrecognized success');
         const roots=$$('.confirmation-block',page).filter(successVisible);
-        if (roots.length!==1||$('.confirmation-block').filter(successVisible).length!==1) return fail('Ambiguous confirmation');
+        if (roots.length!==1||$$('.confirmation-block').filter(successVisible).length!==1) return fail('Ambiguous confirmation');
         const root=roots[0],containers=$$('.codes-container',root).filter(successVisible);
         if (containers.length!==1) return fail('Ambiguous credential fields');
         const aliases={'BONUS CODE':'number','GIFT CARD NUMBER':'number','CARD NUMBER':'number','CODE':'number','PIN':'pin','GIFT CARD PIN':'pin','CARD PIN':'pin'};
@@ -945,7 +945,7 @@
       // A retained entry root must not mask a distinct visible confirmation.
       // Recognition routes to the strict parser; it is not proof of success.
       const roots=[PAGE.successRoot(),PAGE.root()].filter(Boolean);
-      if (roots.some(root=>$('.confirmation-block,.btn-claim-another-code',root).some(successVisible))) return true;
+      if (roots.some(root=>$$('.confirmation-block,.btn-claim-another-code',root).some(successVisible))) return true;
       return false;
     },
     errorText() {
