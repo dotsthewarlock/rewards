@@ -37,6 +37,9 @@ TESTING_157_FILES = ("companion/launcher/releases/15.7/bookmarklet.txt", "compan
 TESTING_158 = {"version":"15.8","path":"companion/launcher/releases/15.8/Redeem_Prepaid_Rewards_v15.8.js","sha256":"3d642563a951a8dff8cb3c5f279866511afb342368673239ba69d9c3513e2b23"}
 TESTING_158_BLOB = "df0eeb8ceb133548fdaba863273f5a554d5fb810"
 TESTING_158_FILES = ("companion/launcher/releases/15.8/bookmarklet.txt", "companion/launcher/releases/15.8/index.html")
+TESTING_159 = {"version":"15.9","path":"companion/launcher/releases/15.9/Redeem_Prepaid_Rewards_v15.9.js","sha256":"d7c10cffd599d70af4cb12a414839a94a884071d3b216e1776c2c2722c3ebaba"}
+TESTING_159_BLOB = "a53659b85e1dbdf83dfcef09c3bef9304a05f1c9"
+TESTING_159_FILES = ("companion/launcher/releases/15.9/bookmarklet.txt", "companion/launcher/releases/15.9/index.html")
 LIMIT = 20 * 1024 * 1024
 EVIDENCE_LIMIT = 16 * 1024
 BASELINE = "0033e6f0366d4850ae13d83bea8fb934ac6d99e5"
@@ -208,6 +211,11 @@ def manifest(repo):
         require(testing_latest.is_file() and digest(testing_latest.read_bytes())==TESTING_158["sha256"],"Testing v15.8 source missing or changed")
         require(all((repo/path).is_file() for path in TESTING_158_FILES),"Testing v15.8 access missing")
         require(testing_next.is_file() and digest(testing_next.read_bytes())==TESTING_157["sha256"] and all((repo/path).is_file() for path in TESTING_157_FILES),"Testing v15.7 rollback missing or changed")
+    testing_159=repo/TESTING_159["path"]
+    if testing_159.exists() or any((repo/path).exists() for path in TESTING_159_FILES):
+        require(testing_159.is_file() and digest(testing_159.read_bytes())==TESTING_159["sha256"],"Testing v15.9 source missing or changed")
+        require(all((repo/path).is_file() for path in TESTING_159_FILES),"Testing v15.9 access missing")
+        require(testing_latest.is_file() and digest(testing_latest.read_bytes())==TESTING_158["sha256"] and all((repo/path).is_file() for path in TESTING_158_FILES),"Testing v15.8 rollback missing or changed")
     for path,expected in FROZEN.items():
         require(digest((repo/path).read_bytes())==expected, "Frozen artifact changed: "+path)
     verify_entry(data.get("dev",{}),"dev")
@@ -314,6 +322,9 @@ def activate(args):
     if (repo/TESTING_158["path"]).is_file():
         hosted(TESTING_158["path"],TESTING_158["sha256"])
         for path in TESTING_158_FILES:hosted(path,digest((repo/path).read_bytes()))
+    if (repo/TESTING_159["path"]).is_file():
+        hosted(TESTING_159["path"],TESTING_159["sha256"])
+        for path in TESTING_159_FILES:hosted(path,digest((repo/path).read_bytes()))
     hosted(previous["path"],previous["sha256"])
     if previous.get("package"):hosted(previous["package"],previous["packageSha256"])
     hosted(c["path"],c["sha256"]);hosted(c["package"],c["packageSha256"])
@@ -345,6 +356,7 @@ def verify(repo,wait):
     if (repo/TESTING_156["path"]).is_file():paths.extend([TESTING_156["path"],*TESTING_156_FILES])
     if (repo/TESTING_157["path"]).is_file():paths.extend([TESTING_157["path"],*TESTING_157_FILES])
     if (repo/TESTING_158["path"]).is_file():paths.extend([TESTING_158["path"],*TESTING_158_FILES])
+    if (repo/TESTING_159["path"]).is_file():paths.extend([TESTING_159["path"],*TESTING_159_FILES])
     for name in ("dev","test"):
         c=current.get(name)
         if not c:continue
