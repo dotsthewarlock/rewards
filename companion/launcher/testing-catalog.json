@@ -50,6 +50,16 @@
       "authority": "a58a618cfad8d07e29b9b1d1221a9a9173130147",
       "bookmarkletSha256": "1b91d7c939b86d5bb155cd5e6f62e1fa2ba89ae77bf69ff4bc51aee30bfb9475",
       "pageSha256": "08040c2151ab767f47a80efcd86c2aeb3e11845a63eee89b9670c17e3bf97ae6"
+    },
+    {
+      "version": "15.11",
+      "blob": "4a4f1dbea9fdd36e1b9e6e0491fc640558ad5307",
+      "sha256": "40a95f83d792b2d37887c8a08ca94fd02ccb018518041274bb2039d5356a3e33",
+      "commit": "2a2aef89fdc28f141be58d3ad0e3d01548b987d3",
+      "run": 46577104406,
+      "authority": "8e65a126ad1ca398ad59acac616c4d2b6e6d73dc",
+      "bookmarkletSha256": "80e3ccbfa76b3f29dc2cd338b9b32f69c7a559d95fb1032c78316975dfaf2839",
+      "pageSha256": "3740c4e0c1815259afb6bbe9ee8245c6133ddfe76cd78c9aaf79992419b784f9"
     }
   ]
 }
