@@ -40,6 +40,16 @@
       "authority": "d79546e01948ce64234386ca757b7b09b2366d8c",
       "bookmarkletSha256": "4796f9c82a4309bb94992ab3e065c3c622be42efae209f263b3e96683d199379",
       "pageSha256": "8a85af13748b8611ae62f2a720a8260bd722ae7082182a7ef7e0aac81f301b9e"
+    },
+    {
+      "version": "15.10",
+      "blob": "2fa048897511bdfe98f9ff8205dbee357817b79b",
+      "sha256": "5c939ad443d6b3457e15c2f31723fe16943041fea45954f5406dab5a9ef96fc3",
+      "commit": "fdb40cf10008163acec4502475a3a085c918a102",
+      "run": 46573664562,
+      "authority": "a58a618cfad8d07e29b9b1d1221a9a9173130147",
+      "bookmarkletSha256": "1b91d7c939b86d5bb155cd5e6f62e1fa2ba89ae77bf69ff4bc51aee30bfb9475",
+      "pageSha256": "08040c2151ab767f47a80efcd86c2aeb3e11845a63eee89b9670c17e3bf97ae6"
     }
   ]
 }
