@@ -226,6 +226,37 @@ class PublicationTests(unittest.TestCase):
         self.assert_successor_pin_and_prior_rollback(m.RECOVERY,m.RECOVERY_BLOB,(m.MAINTENANCE,m.CORRECTION,m.HOTFIX))
     def test_resume_pin_and_prior_rollback(self):
         self.assert_successor_pin_and_prior_rollback(m.RESUME,m.RESUME_BLOB,(m.MAINTENANCE,m.CORRECTION,m.HOTFIX,m.RECOVERY))
+    def test_testing_156_nonactivating_delivery(self):
+        import hashlib
+        repo=Path(__file__).resolve().parents[2]
+        pin=m.TESTING_156
+        actual=(repo/pin["path"]).read_bytes()
+        self.assertEqual(m.digest(actual),pin["sha256"])
+        self.assertEqual(hashlib.sha1(b"blob "+str(len(actual)).encode()+b"\0"+actual).hexdigest(),m.TESTING_156_BLOB)
+        current=m.manifest(repo)
+        self.assertNotEqual(current["stable"],pin)
+        self.assertNotEqual(current.get("test"),pin)
+        with tempfile.TemporaryDirectory() as folder:
+            copy=Path(folder)
+            paths=[*m.FROZEN,m.BASE+"channels.json",*(p["path"] for p in (m.MAINTENANCE,m.CORRECTION,m.HOTFIX,m.RECOVERY,m.RESUME,pin)),*m.TESTING_156_FILES]
+            for path in paths:
+                dest=copy/path;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes((repo/path).read_bytes())
+            self.assertEqual(m.manifest(copy),current)
+            target=copy/(m.BASE+"channels.json")
+            target.write_bytes(m.json_bytes({**current,"stable":pin}))
+            with self.assertRaises(ValueError):m.manifest(copy)
+            target.write_bytes(m.json_bytes(current))
+            for path in (pin["path"],m.RESUME["path"],*m.TESTING_156_FILES):
+                dest=copy/path;saved=dest.read_bytes();dest.unlink()
+                with self.assertRaises(ValueError):m.manifest(copy)
+                dest.write_bytes(saved)
+            (copy/pin["path"]).write_bytes(actual+b" ")
+            with self.assertRaises(ValueError):m.manifest(copy)
+        with patch.object(m,"hosted") as hosted:
+            m.verify(repo,0)
+            hosted.assert_any_call(pin["path"],pin["sha256"])
+            for path in m.TESTING_156_FILES:hosted.assert_any_call(path,m.digest((repo/path).read_bytes()))
+        print("v15.6 testing-only exact source, access, prior rollback and no Stable pin PASS",flush=True)
     def test_two_phase(self):
         data,run,art,_=fixture()
         old={"version":"0.6.0-dev-"+"b"*12,"path":"companion/launcher/releases/0.6.0-dev-"+"b"*12+".js","sha256":"0"*64}
