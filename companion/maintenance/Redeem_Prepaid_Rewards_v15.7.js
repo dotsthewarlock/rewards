@@ -1236,7 +1236,7 @@
         UI.ensureCurrentView('redemption action');
         if (APPCTL.verifying) APPCTL.stopRequested=true;
         else if (APPCTL.waking||APPCTL.busy||APPCTL.running) APPCTL.stop(false);
-        else if (e.isTrusted&&DOM.done()) APPCTL.continueOrCapture($('#bsplay').textContent==='Continue');
+        else if (e.isTrusted&&($('#bsplay').textContent==='Continue'||DOM.done())) APPCTL.continueOrCapture($('#bsplay').textContent==='Continue');
         else if (e.isTrusted&&recoverySnapshot(currentSlug).blocked) APPCTL.verifyPending();
         else if (e.isTrusted) APPCTL.run(true);
       });
@@ -1973,7 +1973,7 @@
         refuse(); UI.play(); return;
       }
       const {card,target}=completed,root=PAGE.successRoot(),url=location.href,fingerprint=JSON.stringify(card);
-      const controls=()=>$('.btn-claim-another-code',root).filter(successVisible);
+      const controls=()=>$$('.btn-claim-another-code',root).filter(successVisible);
       const another=controls().length===1?controls()[0]:null;
       const valid=()=>{
         const now=DOM.successGiftCard();

@@ -1247,7 +1247,7 @@ document.querySelector('.btn-claim-another-code').addEventListener('click',()=>{
         assert page.evaluate("p=>localStorage.getItem(p+'lock')===null",prefix)
         page.remove_listener("dialog",unexpected)
         # A stale Continue label cannot silently authorize a changed result.
-        for mode in ("missing-history","wrong-source","wrong-gift","other-pending","legacy-lock","shared-lock","changed-context","changed-cache","disabled","mousedown-drift"):
+        for mode in ("missing-history","wrong-source","wrong-gift","other-pending","legacy-lock","shared-lock","changed-context","changed-cache","disabled","mousedown-drift","stale-entry"):
             data=completed()
             if mode=="missing-history": page.evaluate("p=>localStorage.removeItem(p+'history')",prefix)
             if mode=="wrong-source": page.locator("#eligible").evaluate("(e,c)=>e.textContent='Eligible Card: '+c",OTHER)
@@ -1260,6 +1260,7 @@ document.querySelector('.btn-claim-another-code').addEventListener('click',()=>{
             if mode=="changed-context": page.evaluate("""()=>{const digest=crypto.subtle.digest.bind(crypto.subtle);crypto.subtle.digest=async(...args)=>{const h=await digest(...args);document.querySelector('#eligible').textContent='Eligible Card: changed';return h;};}""")
             if mode=="changed-cache": page.evaluate("""p=>{const digest=crypto.subtle.digest.bind(crypto.subtle);crypto.subtle.digest=async(...args)=>{const h=await digest(...args);const q=JSON.parse(localStorage.getItem(p+'queue'));q[1].note='external change';localStorage.setItem(p+'queue',JSON.stringify(q));return h;};}""",prefix)
             if mode=="disabled": page.locator(".btn-claim-another-code").evaluate("e=>e.disabled=true")
+            if mode=="stale-entry": page.evaluate("(html)=>{document.querySelector('main').outerHTML=html;document.querySelector('main').addEventListener('click',()=>window.finalActions++);}",fresh)
             if mode=="mousedown-drift": page.locator(".btn-claim-another-code").evaluate("e=>e.addEventListener('mousedown',()=>document.querySelector('#eligible').textContent='Eligible Card: changed')")
             before=cache()
             page.on("dialog",unexpected)
