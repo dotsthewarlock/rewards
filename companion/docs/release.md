@@ -124,3 +124,5 @@ User requests lean immediate deployable hotfix including current loader; accepte
 **v15.7 testing closure / v15.8 scope:** exact testing deployment c986e3c and closure 8e12752 accepted; 29/29 hosted, 26 previous hashes unchanged; native capture observed but manual success prompt and stage assistance friction remain. Latest AGENTS lean success-first policy and README reservation govern v15.8; no Stable promotion or device action. Preserve all pins/assets.
 
 **v15.8 exact testing delivery:** candidate 66844eb, CI 46565872932 SUCCESS, independent acceptance recorded in README. a-scr may publish exact immutable testing asset through existing release gates without redundant functional rerun. Preserve all pins and rollback; native acceptance outstanding. Functional CI scope optimization is independent of publication.
+
+**v15.8 delivery closure / v15.9 scope:** main d3ef85f and launcher closure fa52532 accepted, 32/32 hosted, 29 prior hashes unchanged. Native stage findings and bounded successor/startup authority recorded in README and AGENTS. Preserve all pins and prior assets; testing-only, no Stable promotion.
