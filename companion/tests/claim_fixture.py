@@ -66,6 +66,7 @@ def exercise_legacy_maintenance(playwright):
     _exercise_v158(playwright)
     _exercise_v159(playwright)
     _exercise_v1510(playwright)
+    _exercise_v1511(playwright)
 
 def _exercise_legacy_maintenance(playwright,version):
     from pathlib import Path
@@ -1571,5 +1572,94 @@ email.querySelector('button').onclick=()=>window.finalActions++;
             assert cache()==before and page.evaluate("window.actions===0&&window.finalActions===0"),mode
         assert not dialogs
         print("v15.10 exact historical recovery does not block 2000ms welcome/entry startup; preserved records, real blockers, OFF/cancel and no final authorization PASS",flush=True)
+    finally:
+        browser.close()
+
+
+def _exercise_v1511(playwright):
+    """No recovery popup; manual merchant email/consent; verified Continue uses existing delay."""
+    from pathlib import Path
+    from hashlib import sha256
+    import subprocess
+    base=Path(__file__).resolve().parents[1]
+    source=base/"maintenance/Redeem_Prepaid_Rewards_v15.11.js"
+    assert sha256((base/"maintenance/Redeem_Prepaid_Rewards_v15.10.js").read_bytes()).hexdigest()=="5c939ad443d6b3457e15c2f31723fe16943041fea45954f5406dab5a9ef96fc3"
+    print("v15.11 SHA256 "+sha256(source.read_bytes()).hexdigest()+" blob "+subprocess.check_output(["git","hash-object",str(source)],cwd=base).decode().strip(),flush=True)
+    script=source.read_text()
+    browser=playwright.chromium.launch()
+    try:
+        context=browser.new_context()
+        page=context.new_page()
+        prefix="bs_rewards:"+SLUG+":"
+        confirmation=legacy_capture_fixture(seed=False)
+        main=confirmation[confirmation.index("<main"):confirmation.index("</main>")+7]
+        wizard='<main class="bcr-redemption"><form id="new_workflow_data"><div class="step step_active" id="entry"><input class="wizard-serial-number"><button type="button">Next</button></div><div class="step" id="email" hidden><input type="email" id="workflow_data_email"><input type="email" id="workflow_data_email_confirmation"><input type="checkbox" required id="workflow_data_terms_of_service"><button type="button" name="commit" disabled>Show &amp; Email Code</button></div></form></main>'
+        html=f"""<!doctype html><body data-slug="{SLUG}">{wizard}<script>
+window.nextActions=0;window.finalActions=0;window.claimAnother=0;window.firstInput=0;window.termsEvents=0;
+function install(){{const entry=document.querySelector('#entry'),email=document.querySelector('#email'),serial=entry.querySelector('input'),next=entry.querySelector('button'),submit=email.querySelector('button'),terms=document.querySelector('#workflow_data_terms_of_service');
+serial.addEventListener('input',()=>{{window.firstInput=performance.now();serial.disabled=true;}});
+next.onclick=()=>{{window.nextActions++;entry.hidden=true;entry.classList.remove('step_active');serial.disabled=true;email.hidden=false;email.classList.add('step_active');}};
+email.addEventListener('input',()=>{{submit.disabled=!(terms.checked&&document.querySelector('#workflow_data_email').value&&document.querySelector('#workflow_data_email_confirmation').value);}});
+terms.addEventListener('change',()=>window.termsEvents++);
+submit.onclick=()=>{{window.finalActions++;document.querySelector('main').outerHTML={json.dumps(main)};document.querySelector('.btn-claim-another-code').addEventListener('click',()=>{{window.claimAnother++;window.continued=performance.now();document.querySelector('main').outerHTML={json.dumps(wizard)};install();}});}};
+}}install();
+</script></body>"""
+        context.route("**/*",lambda route:route.fulfill(status=200,content_type="text/html",body=html) if route.request.url==URL else route.abort())
+        dialogs=[]
+        page.on("dialog",lambda d:(dialogs.append(d.message),d.dismiss()))
+        def seed(mode="retained",auto=True):
+            page.goto(URL)
+            page.bring_to_front()
+            page.evaluate("""([p,c,o,m,a])=>{localStorage.clear();const q=[{id:'first',code:c,state:'queued',created:1,updated:1},{id:'next',code:o,state:'queued',created:2,updated:2}];if(m!=='fresh'){q[0].state=m==='held'?'queued':m==='pending'?'pending':'processing';if(m==='held')q[0].note='Merchant restriction before final submission; explicit resume required';else {if(m==='pending')q[0].submitted=1;localStorage.setItem(p+'active',JSON.stringify({id:'first',code:c,phase:m==='pending'?'submitted':'processing',ts:1}));}const serial=document.querySelector('.wizard-serial-number');serial.value=m==='wrong'?o:c;serial.disabled=true;}if(m==='challenge'){const frame=document.createElement('iframe');frame.title='recaptcha challenge';document.body.append(frame);}localStorage.setItem(p+'queue',JSON.stringify(q));localStorage.setItem(p+'email','fixture@example.invalid');localStorage.setItem(p+'auto',a?'1':'0');}""",[prefix,CODE,OTHER,mode,auto])
+        def cache():
+            return page.evaluate("p=>Object.fromEntries(['queue','active','history','giftcards'].map(n=>[n,localStorage.getItem(p+n)]))",prefix)
+        def load():
+            page.evaluate(script)
+            page.wait_for_function("window.__BS_REWARDS__?.version==='15.11'")
+        def complete_manually():
+            page.locator("#entry button").click()
+            page.wait_for_function("document.querySelector('#bsplay').textContent==='Finish on merchant page'")
+            assert page.locator("#bsplay").is_disabled() and "terms" in page.locator("#bsstatus").inner_text()
+            assert page.locator("#bsp").evaluate("el=>el.classList.contains('manual-stage')")
+            assert not page.locator("#workflow_data_terms_of_service").is_checked()
+            assert page.locator("[name=commit]").is_disabled()
+            page.locator("#workflow_data_email").fill("fixture@example.invalid")
+            page.locator("#workflow_data_email_confirmation").fill("fixture@example.invalid")
+            page.locator("#workflow_data_terms_of_service").check()
+            page.locator("[name=commit]").click()
+            page.wait_for_function("document.querySelector('#bsplay').textContent==='Continue'")
+            assert page.evaluate("window.finalActions===1&&window.termsEvents===1&&window.claimAnother===0")
+        seed()
+        before=cache()
+        load()
+        page.locator("#bsplay").click()
+        assert not dialogs and cache()==before and page.evaluate("window.nextActions===0")
+        complete_manually()
+        after=cache()
+        assert json.loads(after["queue"])[0]["state"]=="complete" and json.loads(after["queue"])[1]==json.loads(before["queue"])[1]
+        assert len(json.loads(after["history"]))==len(json.loads(after["giftcards"]))==1 and after["active"] is None
+        page.locator("#bsplay").click()
+        assert "Pause" in page.locator("#bsplay").inner_text()
+        page.wait_for_timeout(800)
+        assert page.evaluate("window.claimAnother===1&&window.firstInput===0")
+        page.wait_for_function("document.querySelector('#bsplay').textContent==='Finish on merchant page'",timeout=10000)
+        assert page.evaluate("window.firstInput-window.continued>=1950&&window.nextActions===2&&window.finalActions===1&&window.termsEvents===1")
+        assert not dialogs
+        for mode in ("held","wrong","challenge","pending"):
+            seed(mode)
+            before=cache()
+            load()
+            if mode in ("held","wrong"):page.locator("#bsplay").click()
+            assert cache()==before and not dialogs and page.evaluate("window.nextActions===0&&window.finalActions===0")
+        for auto in (False,True):
+            seed(auto=auto)
+            load()
+            complete_manually()
+            after=cache()
+            page.locator("#bsplay").click()
+            if auto:page.locator("#bsplay").click()
+            page.wait_for_timeout(2100)
+            assert cache()==after and page.evaluate("window.claimAnother===1&&window.firstInput===0&&window.finalActions===1")
+        print("v15.11 popup-free manual retained handoff, email consent and passive exact capture, verified Continue 2000ms, OFF/cancel and genuine blockers PASS",flush=True)
     finally:
         browser.close()
