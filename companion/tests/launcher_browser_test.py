@@ -537,6 +537,39 @@ with sync_playwright() as p:
     homepage.locator("#search").fill("Amazon");assert homepage.locator("#count").inner_text()=="0 of 48 merchants"
     homepage.close()
     print("Homepage discoverability PASS",flush=True)
+    print("v15.6 separate explicit testing bookmark",flush=True)
+    testing=browser.new_page()
+    testing.route("**/*",lambda route:route.fulfill(content_type="text/html",body="<p>Independent fixture</p>") if route.request.url=="https://fixture.invalid/" else route.abort())
+    test_folder=project/"launcher/releases/15.6"
+    test_bookmark=(test_folder/"bookmarklet.txt").read_text().strip().removeprefix("javascript:")
+    test_source=(test_folder/"Redeem_Prepaid_Rewards_v15.6.js").read_bytes().decode("utf-8")
+    for mode in ("success","wrong-bytes","resident","competing-launcher","late-resident","offline","duplicate"):
+        testing.goto("https://fixture.invalid/")
+        outcome=testing.evaluate("""async ([bookmark,source,mode])=>{
+          let calls=0,launches=0,alerts=[];
+          window.alert=s=>alerts.push(s);
+          const nativeEval=window.eval;
+          window.eval=s=>{if(s===source){launches++;return;}return (0,nativeEval)(s);};
+          if(mode==='resident')window.__BS_REWARDS__={version:'15.5'};
+          if(mode==='competing-launcher')window[Symbol.for('rewards.companion.launcher.ui')]=true;
+          window.fetch=async(url,options)=>{
+            calls++;
+            if(url!=='https://dotsthewarlock.github.io/rewards/companion/launcher/releases/15.6/Redeem_Prepaid_Rewards_v15.6.js'||options.cache!=='no-store'||options.credentials!=='omit'||options.redirect!=='error'||options.referrerPolicy!=='no-referrer')throw Error('unsafe fetch');
+            if(mode==='offline')throw Error('offline');
+            if(mode==='late-resident')window.__BS_REWARDS__={version:'15.5'};
+            return new Response(mode==='wrong-bytes'?source+' ':source);
+          };
+          const first=(0,nativeEval)(bookmark);
+          if(mode==='duplicate')await (0,nativeEval)(bookmark);
+          await first;
+          return {calls,launches,alerts,locked:!!window[Symbol.for('rewards.companion.launcher')]};
+        }""",[test_bookmark,test_source,mode])
+        assert outcome["launches"]==(1 if mode in ("success","duplicate") else 0),outcome
+        assert outcome["calls"]==(0 if mode in ("resident","competing-launcher") else 1),outcome
+        assert not outcome["locked"],outcome
+        if mode!="success":assert outcome["alerts"],outcome
+    testing.close()
+    print("v15.6 fixed testing bookmark: exact invocation, conflict, integrity and offline checks PASS",flush=True)
     browser.close()
 faulthandler.cancel_dump_traceback_later()
 print(f"{scenario_count} synthetic scenario executions PASS",flush=True)

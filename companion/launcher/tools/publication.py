@@ -28,6 +28,9 @@ RECOVERY = {"version":"15.4","path":"companion/launcher/releases/15.4/Redeem_Pre
 RECOVERY_BLOB = "6db6b3fa8aff53355362d9a3e206534ce6d7cc20"
 RESUME = {"version":"15.5","path":"companion/launcher/releases/15.5/Redeem_Prepaid_Rewards_v15.5.js","sha256":"82f88832b0a8713b306cb824487bbf9a6eefb2a605cdf108fce0ae5714778722"}
 RESUME_BLOB = "084426b4c40d325aff7e9a512e3972443af8a12e"
+TESTING_156 = {"version":"15.6","path":"companion/launcher/releases/15.6/Redeem_Prepaid_Rewards_v15.6.js","sha256":"37a9df7aec45bfbeafba3fe3af344440b191b3e14bde9eeb981a2b588f13a3e5"}
+TESTING_156_BLOB = "73d23ebee5a69b658600ec27405c62a8ce6354cd"
+TESTING_156_FILES = ("companion/launcher/releases/15.6/bookmarklet.txt", "companion/launcher/releases/15.6/index.html")
 LIMIT = 20 * 1024 * 1024
 EVIDENCE_LIMIT = 16 * 1024
 BASELINE = "0033e6f0366d4850ae13d83bea8fb934ac6d99e5"
@@ -184,6 +187,11 @@ def manifest(repo):
         require(recovery.is_file() and digest(recovery.read_bytes())==RECOVERY["sha256"],"Recovery source missing or changed")
     if resume.exists() or data["stable"]==RESUME:
         require(resume.is_file() and digest(resume.read_bytes())==RESUME["sha256"],"Resume source missing or changed")
+    testing=repo/TESTING_156["path"]
+    if testing.exists() or any((repo/path).exists() for path in TESTING_156_FILES):
+        require(testing.is_file() and digest(testing.read_bytes())==TESTING_156["sha256"],"Testing v15.6 source missing or changed")
+        require(all((repo/path).is_file() for path in TESTING_156_FILES),"Testing v15.6 access missing")
+        require(all((repo/pin["path"]).is_file() and digest((repo/pin["path"]).read_bytes())==pin["sha256"] for pin in (MAINTENANCE,CORRECTION,HOTFIX,RECOVERY,RESUME)),"Testing v15.6 prior rollback missing or changed")
     for path,expected in FROZEN.items():
         require(digest((repo/path).read_bytes())==expected, "Frozen artifact changed: "+path)
     verify_entry(data.get("dev",{}),"dev")
@@ -281,6 +289,9 @@ def activate(args):
     for pin in (MAINTENANCE,CORRECTION,HOTFIX,RECOVERY,RESUME):
         if (repo/pin["path"]).is_file():hosted(pin["path"],pin["sha256"])
     previous=current["dev"]
+    if (repo/TESTING_156["path"]).is_file():
+        hosted(TESTING_156["path"],TESTING_156["sha256"])
+        for path in TESTING_156_FILES:hosted(path,digest((repo/path).read_bytes()))
     hosted(previous["path"],previous["sha256"])
     if previous.get("package"):hosted(previous["package"],previous["packageSha256"])
     hosted(c["path"],c["sha256"]);hosted(c["package"],c["packageSha256"])
@@ -309,6 +320,7 @@ def verify(repo,wait):
            "redeem/Redeem_Prepaid_Rewards.js","redeem/Redeem_Prepaid_Rewards_loader.txt"]
     for pin in (MAINTENANCE,CORRECTION,HOTFIX,RECOVERY,RESUME):
         if (repo/pin["path"]).is_file():paths.append(pin["path"])
+    if (repo/TESTING_156["path"]).is_file():paths.extend([TESTING_156["path"],*TESTING_156_FILES])
     for name in ("dev","test"):
         c=current.get(name)
         if not c:continue
