@@ -65,6 +65,7 @@ def exercise_legacy_maintenance(playwright):
     _exercise_v157(playwright)
     _exercise_v158(playwright)
     _exercise_v159(playwright)
+    _exercise_v1510(playwright)
 
 def _exercise_legacy_maintenance(playwright,version):
     from pathlib import Path
@@ -1499,5 +1500,76 @@ submit.onclick=()=>{{window.finalActions++;document.querySelector('main').outerH
             assert cache()==before and page.evaluate("window.nextActions===0&&window.serialEvents===0&&window.finalActions===0"),mode
         assert not dialogs
         print("v15.9 native disabled source and enabled Next, inactive serial email/manual final, exact automatic capture, 2000ms opt-in and cancel/identity/lock/challenge/pending fences PASS",flush=True)
+    finally:
+        browser.close()
+
+
+def _exercise_v1510(playwright):
+    """Historical exact completed recovery must not block normal opt-in startup."""
+    from pathlib import Path
+    from hashlib import sha256
+    import subprocess
+    base=Path(__file__).resolve().parents[1]
+    source=base/"maintenance/Redeem_Prepaid_Rewards_v15.10.js"
+    assert sha256((base/"maintenance/Redeem_Prepaid_Rewards_v15.9.js").read_bytes()).hexdigest()=="d7c10cffd599d70af4cb12a414839a94a884071d3b216e1776c2c2722c3ebaba"
+    print("v15.10 SHA256 "+sha256(source.read_bytes()).hexdigest()+" blob "+subprocess.check_output(["git","hash-object",str(source)],cwd=base).decode().strip(),flush=True)
+    script=source.read_text()
+    browser=playwright.chromium.launch()
+    try:
+        context=browser.new_context()
+        page=context.new_page()
+        prefix="bs_rewards:"+SLUG+":"
+        wizard=f"""<!doctype html><body data-slug="{SLUG}"><main class="bcr-redemption"><form id="new_workflow_data">
+<div class="step" id="welcome" hidden><button type="button">Get My Bonus</button></div>
+<div class="step step_active" id="entry"><input class="wizard-serial-number"><button type="button">Next</button></div>
+<div class="step" id="email" hidden><input type="email" id="workflow_data_email"><input type="email" id="workflow_data_email_confirmation"><input type="checkbox" id="workflow_data_terms_of_service"><button type="button" name="commit">Show &amp; Email Code</button></div></form></main><script>
+window.actions=0;window.nextActions=0;window.finalActions=0;window.firstAction=0;
+const welcome=document.querySelector('#welcome'),entry=document.querySelector('#entry'),email=document.querySelector('#email'),serial=entry.querySelector('input');
+function transition(from,to){{from.hidden=true;from.classList.remove('step_active');to.hidden=false;to.classList.add('step_active');}}
+function action(){{window.actions++;if(!window.firstAction)window.firstAction=performance.now();}}
+welcome.querySelector('button').onclick=()=>{{action();transition(welcome,entry);}};
+serial.addEventListener('input',()=>{{action();serial.disabled=true;}});
+entry.querySelector('button').onclick=()=>{{action();window.nextActions++;transition(entry,email);}};
+email.querySelector('button').onclick=()=>window.finalActions++;
+</script></body>"""
+        context.route("**/*",lambda route:route.fulfill(status=200,content_type="text/html",body=wizard) if route.request.url==URL else route.abort())
+        dialogs=[]
+        page.on("dialog",lambda d:(dialogs.append(d.message),d.dismiss()))
+        def seed(mode="entry",auto=True):
+            page.goto(URL)
+            page.bring_to_front()
+            page.evaluate("""([p,c,o,m,a,slug])=>{localStorage.clear();const q=[{id:'completed',code:c,state:'complete',note:'Exact pending reward verified; explicit resume required',created:1,updated:2,submitted:1},{id:'next',code:o,state:'queued',created:3,updated:3}];const key='00001234|0123';const g={key,cardMerchant:'Synthetic',valueRecent:'15.00',gcNumber:'00001234',gcPin:'0123',sourceRedemptionCode:c,slug,ts:2};const h={code:c,last4:c.slice(-4),giftKey:key,ts:2};if(m==='welcome')transition(entry,welcome);if(m==='missing')h.giftKey='wrong';if(m==='conflict')g.sourceRedemptionCode=o;if(m==='held')q[1].note='Merchant restriction before final submission; explicit resume required';if(m==='retry')q[1].v154Retry=1;if(m==='active'||m==='pending'){q[1].state=m==='pending'?'pending':'processing';if(m==='pending')q[1].submitted=3;localStorage.setItem(p+'active',JSON.stringify({id:'next',code:o,phase:m==='pending'?'submitted':'processing',ts:3}));}if(m==='challenge'){const frame=document.createElement('iframe');frame.title='recaptcha challenge';document.body.append(frame);}if(m==='lock')localStorage.setItem(p+'lock',JSON.stringify({tab:'other',ts:3}));if(m==='flag'){q[1].v154Flag={version:1,kind:'unknown',row:{...q[1]},active:null};q[1].state='duplicate';}localStorage.setItem(p+'queue',JSON.stringify(q));localStorage.setItem(p+'giftcards',JSON.stringify([g]));localStorage.setItem(p+'history',JSON.stringify([h]));localStorage.setItem(p+'email','fixture@example.invalid');localStorage.setItem(p+'auto',a?'1':'0');}""",[prefix,CODE,OTHER,mode,auto,SLUG])
+        def cache():
+            return page.evaluate("p=>Object.fromEntries(['queue','active','history','giftcards'].map(n=>[n,localStorage.getItem(p+n)]))",prefix)
+        def load():
+            page.evaluate("window.invoked=performance.now()")
+            page.evaluate(script)
+            page.wait_for_function("window.__BS_REWARDS__?.version==='15.10'")
+        for mode in ("welcome","entry"):
+            seed(mode)
+            before=cache()
+            load()
+            assert "Pause" in page.locator("#bsplay").inner_text()
+            page.wait_for_timeout(1000)
+            assert cache()==before and page.evaluate("window.actions===0")
+            page.wait_for_function("document.querySelector('#workflow_data_email').value==='fixture@example.invalid'&&document.querySelector('#bsplay').textContent.includes('Start / Resume')",timeout=10000)
+            after=cache()
+            assert page.evaluate("window.firstAction-window.invoked>=1950&&window.nextActions===1&&window.finalActions===0")
+            assert json.loads(after["queue"])[0]==json.loads(before["queue"])[0]
+            assert json.loads(after["queue"])[1]["state"]=="processing"
+            assert after["history"]==before["history"] and after["giftcards"]==before["giftcards"]
+            assert not dialogs and not page.locator("#workflow_data_terms_of_service").is_checked()
+        for mode in ("missing","conflict","held","retry","active","pending","challenge","lock","flag","off","cancel"):
+            seed(mode,mode!="off")
+            before=cache()
+            load()
+            if mode=="cancel":
+                assert "Pause" in page.locator("#bsplay").inner_text()
+                page.locator("#bsplay").click()
+            assert "Pause" not in page.locator("#bsplay").inner_text(),mode
+            page.wait_for_timeout(2100 if mode in ("off","cancel") else 100)
+            assert cache()==before and page.evaluate("window.actions===0&&window.finalActions===0"),mode
+        assert not dialogs
+        print("v15.10 exact historical recovery does not block 2000ms welcome/entry startup; preserved records, real blockers, OFF/cancel and no final authorization PASS",flush=True)
     finally:
         browser.close()
