@@ -226,130 +226,97 @@ class PublicationTests(unittest.TestCase):
         self.assert_successor_pin_and_prior_rollback(m.RECOVERY,m.RECOVERY_BLOB,(m.MAINTENANCE,m.CORRECTION,m.HOTFIX))
     def test_resume_pin_and_prior_rollback(self):
         self.assert_successor_pin_and_prior_rollback(m.RESUME,m.RESUME_BLOB,(m.MAINTENANCE,m.CORRECTION,m.HOTFIX,m.RECOVERY))
-    def test_testing_156_nonactivating_delivery(self):
-        import hashlib
+    def test_testing_catalog(self):
         repo=Path(__file__).resolve().parents[2]
-        pin=m.TESTING_156
-        actual=(repo/pin["path"]).read_bytes()
-        self.assertEqual(m.digest(actual),pin["sha256"])
-        self.assertEqual(hashlib.sha1(b"blob "+str(len(actual)).encode()+b"\0"+actual).hexdigest(),m.TESTING_156_BLOB)
+        entries=m.testing_catalog(repo)
         current=m.manifest(repo)
-        self.assertNotEqual(current["stable"],pin)
-        self.assertNotEqual(current.get("test"),pin)
+        self.assertGreaterEqual(len(entries),4)
+        paths=[*m.FROZEN,m.BASE+"channels.json",m.CATALOG,*(p["path"] for p in (m.MAINTENANCE,m.CORRECTION,m.HOTFIX,m.RECOVERY,m.RESUME)),*(p for e in entries for p in m.testing_paths(e["version"]))]
         with tempfile.TemporaryDirectory() as folder:
             copy=Path(folder)
-            paths=[*m.FROZEN,m.BASE+"channels.json",*(p["path"] for p in (m.MAINTENANCE,m.CORRECTION,m.HOTFIX,m.RECOVERY,m.RESUME,pin)),*m.TESTING_156_FILES]
-            for path in paths:
-                dest=copy/path;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes((repo/path).read_bytes())
+            for p in paths:
+                dest=copy/p;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes((repo/p).read_bytes())
             self.assertEqual(m.manifest(copy),current)
             target=copy/(m.BASE+"channels.json")
-            target.write_bytes(m.json_bytes({**current,"stable":pin}))
-            with self.assertRaises(ValueError):m.manifest(copy)
+            for e in entries:
+                target.write_bytes(m.json_bytes({**current,"stable":{"version":e["version"],"path":m.testing_paths(e["version"])[0],"sha256":e["sha256"]}}))
+                with self.assertRaises(ValueError):m.manifest(copy)
             target.write_bytes(m.json_bytes(current))
-            for path in (pin["path"],m.RESUME["path"],*m.TESTING_156_FILES):
-                dest=copy/path;saved=dest.read_bytes();dest.unlink()
+            for p in [m.CATALOG,m.RESUME["path"],*(p for e in entries for p in m.testing_paths(e["version"]))]:
+                dest=copy/p;saved=dest.read_bytes()
+                dest.write_bytes(saved+b"tampered")
                 with self.assertRaises(ValueError):m.manifest(copy)
                 dest.write_bytes(saved)
-            (copy/pin["path"]).write_bytes(actual+b" ")
+                dest.unlink()
+                with self.assertRaises(ValueError):m.manifest(copy)
+                dest.write_bytes(saved)
+            version="15."+str(len(entries)+6)
+            source=b"window.fixture=true;"
+            e=m.new_testing_entry(version,COMMIT,RUN,"b"*40,source)
+            b,h=m.render_testing(version,e["sha256"],COMMIT)
+            for p,data in zip(m.testing_paths(version),(source,b,h)):
+                dest=copy/p;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(data)
+            (copy/m.CATALOG).write_bytes(m.json_bytes({"schema":1,"releases":[*entries,e]}))
+            self.assertEqual(m.manifest(copy),current)
+            tampered=b.replace(b"credentials:'omit'",b"credentials:'include'")
+            (copy/m.testing_paths(version)[1]).write_bytes(tampered)
+            (copy/m.CATALOG).write_bytes(m.json_bytes({"schema":1,"releases":[*entries,{**e,"bookmarkletSha256":m.digest(tampered)}]}))
             with self.assertRaises(ValueError):m.manifest(copy)
         with patch.object(m,"hosted") as hosted:
             m.verify(repo,0)
-            hosted.assert_any_call(pin["path"],pin["sha256"])
-            for path in m.TESTING_156_FILES:hosted.assert_any_call(path,m.digest((repo/path).read_bytes()))
-        print("v15.6 testing-only exact source, access, prior rollback and no Stable pin PASS",flush=True)
-    def test_testing_157_nonactivating_delivery(self):
-        import hashlib
+            for e in entries:
+                for p in m.testing_paths(e["version"]):hosted.assert_any_call(p,m.digest((repo/p).read_bytes()))
+            hosted.assert_any_call(m.CATALOG,m.digest((repo/m.CATALOG).read_bytes()))
+        print("Catalog exact assets, rollback, deterministic new access and nonactivation PASS",flush=True)
+
+    def test_release_scope(self):
         repo=Path(__file__).resolve().parents[2]
-        pin=m.TESTING_157
-        actual=(repo/pin["path"]).read_bytes()
-        self.assertEqual(m.digest(actual),pin["sha256"])
-        self.assertEqual(hashlib.sha1(b"blob "+str(len(actual)).encode()+b"\0"+actual).hexdigest(),m.TESTING_157_BLOB)
-        current=m.manifest(repo)
-        self.assertNotEqual(current["stable"],pin)
-        self.assertNotEqual(current.get("test"),pin)
-        with tempfile.TemporaryDirectory() as folder:
-            copy=Path(folder)
-            paths=[*m.FROZEN,m.BASE+"channels.json",*(p["path"] for p in (m.MAINTENANCE,m.CORRECTION,m.HOTFIX,m.RECOVERY,m.RESUME,m.TESTING_156,pin)),*m.TESTING_156_FILES,*m.TESTING_157_FILES]
-            for path in paths:
-                dest=copy/path;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes((repo/path).read_bytes())
-            self.assertEqual(m.manifest(copy),current)
-            target=copy/(m.BASE+"channels.json")
-            target.write_bytes(m.json_bytes({**current,"stable":pin}))
-            with self.assertRaises(ValueError):m.manifest(copy)
-            target.write_bytes(m.json_bytes(current))
-            for path in (pin["path"],m.RESUME["path"],m.TESTING_156["path"],*m.TESTING_156_FILES,*m.TESTING_157_FILES):
-                dest=copy/path;saved=dest.read_bytes();dest.unlink()
-                with self.assertRaises(ValueError):m.manifest(copy)
-                dest.write_bytes(saved)
-            (copy/pin["path"]).write_bytes(actual+b" ")
-            with self.assertRaises(ValueError):m.manifest(copy)
-        with patch.object(m,"hosted") as hosted:
-            m.verify(repo,0)
-            hosted.assert_any_call(pin["path"],pin["sha256"])
-            for path in m.TESTING_157_FILES:hosted.assert_any_call(path,m.digest((repo/path).read_bytes()))
-        print("v15.7 testing-only exact source, access, prior rollback and no Stable pin PASS",flush=True)
-    def test_testing_158_nonactivating_delivery(self):
-        import hashlib
-        repo=Path(__file__).resolve().parents[2]
-        pin=m.TESTING_158
-        actual=(repo/pin["path"]).read_bytes()
-        self.assertEqual(m.digest(actual),pin["sha256"])
-        self.assertEqual(hashlib.sha1(b"blob "+str(len(actual)).encode()+b"\0"+actual).hexdigest(),m.TESTING_158_BLOB)
-        current=m.manifest(repo)
-        self.assertNotEqual(current["stable"],pin)
-        self.assertNotEqual(current.get("test"),pin)
-        with tempfile.TemporaryDirectory() as folder:
-            copy=Path(folder)
-            paths=[*m.FROZEN,m.BASE+"channels.json",*(p["path"] for p in (m.MAINTENANCE,m.CORRECTION,m.HOTFIX,m.RECOVERY,m.RESUME,m.TESTING_156,m.TESTING_157,pin)),*m.TESTING_156_FILES,*m.TESTING_157_FILES,*m.TESTING_158_FILES]
-            for path in paths:
-                dest=copy/path;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes((repo/path).read_bytes())
-            self.assertEqual(m.manifest(copy),current)
-            target=copy/(m.BASE+"channels.json")
-            target.write_bytes(m.json_bytes({**current,"stable":pin}))
-            with self.assertRaises(ValueError):m.manifest(copy)
-            target.write_bytes(m.json_bytes(current))
-            for path in (pin["path"],m.RESUME["path"],m.TESTING_156["path"],m.TESTING_157["path"],*m.TESTING_156_FILES,*m.TESTING_157_FILES,*m.TESTING_158_FILES):
-                dest=copy/path;saved=dest.read_bytes();dest.unlink()
-                with self.assertRaises(ValueError):m.manifest(copy)
-                dest.write_bytes(saved)
-            (copy/pin["path"]).write_bytes(actual+b" ")
-            with self.assertRaises(ValueError):m.manifest(copy)
-        with patch.object(m,"hosted") as hosted:
-            m.verify(repo,0)
-            hosted.assert_any_call(pin["path"],pin["sha256"])
-            for path in m.TESTING_158_FILES:hosted.assert_any_call(path,m.digest((repo/path).read_bytes()))
-        print("v15.8 testing-only exact source, access, prior rollback and no Stable pin PASS",flush=True)
-    def test_testing_159_nonactivating_delivery(self):
-        import hashlib
-        repo=Path(__file__).resolve().parents[2]
-        pin=m.TESTING_159
-        actual=(repo/pin["path"]).read_bytes()
-        self.assertEqual(m.digest(actual),pin["sha256"])
-        self.assertEqual(hashlib.sha1(b"blob "+str(len(actual)).encode()+b"\0"+actual).hexdigest(),m.TESTING_159_BLOB)
-        current=m.manifest(repo)
-        self.assertNotEqual(current["stable"],pin)
-        self.assertNotEqual(current.get("test"),pin)
-        with tempfile.TemporaryDirectory() as folder:
-            copy=Path(folder)
-            paths=[*m.FROZEN,m.BASE+"channels.json",*(p["path"] for p in (m.MAINTENANCE,m.CORRECTION,m.HOTFIX,m.RECOVERY,m.RESUME,m.TESTING_156,m.TESTING_157,m.TESTING_158,pin)),*m.TESTING_156_FILES,*m.TESTING_157_FILES,*m.TESTING_158_FILES,*m.TESTING_159_FILES]
-            for path in paths:
-                dest=copy/path;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes((repo/path).read_bytes())
-            self.assertEqual(m.manifest(copy),current)
-            target=copy/(m.BASE+"channels.json")
-            target.write_bytes(m.json_bytes({**current,"stable":pin}))
-            with self.assertRaises(ValueError):m.manifest(copy)
-            target.write_bytes(m.json_bytes(current))
-            for path in (pin["path"],m.RESUME["path"],m.TESTING_156["path"],m.TESTING_157["path"],m.TESTING_158["path"],*m.TESTING_156_FILES,*m.TESTING_157_FILES,*m.TESTING_158_FILES,*m.TESTING_159_FILES):
-                dest=copy/path;saved=dest.read_bytes();dest.unlink()
-                with self.assertRaises(ValueError):m.manifest(copy)
-                dest.write_bytes(saved)
-            (copy/pin["path"]).write_bytes(actual+b" ")
-            with self.assertRaises(ValueError):m.manifest(copy)
-        with patch.object(m,"hosted") as hosted:
-            m.verify(repo,0)
-            hosted.assert_any_call(pin["path"],pin["sha256"])
-            for path in m.TESTING_159_FILES:hosted.assert_any_call(path,m.digest((repo/path).read_bytes()))
-        print("v15.9 testing-only exact source, access, prior rollback and no Stable pin PASS",flush=True)
+        old=m.testing_catalog(repo)
+        e=m.new_testing_entry("15."+str(len(old)+6),COMMIT,RUN,"b"*40,b"fixture")
+        new=[*old,e]
+        delta={m.CATALOG:"M",**{p:"A" for p in m.testing_paths(e["version"])}}
+        self.assertEqual(m.release_scope(old,new,delta),"fast")
+        self.assertEqual(m.release_scope(old,new,{**delta,m.BASE+"README.md":"M"}),"fast")
+        for p in (m.BASE+"loader.js",m.BASE+"channels.json",m.BASE+"tools/publication.py",".github/workflows/launcher-browser.yml","companion/tests/launcher_browser_test.py","index.html"):
+            self.assertEqual(m.release_scope(old,new,{**delta,p:"M"}),"full")
+        self.assertEqual(m.release_scope(old,new,{m.CATALOG:"M"}),"full")
+        for bad in ([],old[:-1], [{**old[0],"sha256":"0"*64},*old[1:],e]):
+            with self.assertRaises(ValueError):m.release_scope(old,bad,delta)
+        with self.assertRaises(ValueError):m.release_scope(old,new,{**delta,m.testing_paths(old[0]["version"])[1]:"M"})
+        print("Fast path only exact append; trust/CI/pins broader; rollback mutation rejected PASS",flush=True)
+
+    def test_testing_evidence_and_reuse(self):
+        source=b"fixture"
+        e=m.new_testing_entry("15.10",COMMIT,RUN,"b"*40,source)
+        run={"id":RUN,"head_sha":COMMIT,"head_branch":"companion-functional-dev","event":"push","status":"completed","conclusion":"success","path":".github/workflows/companion-browser.yml","repository":{"full_name":m.REPO},"head_repository":{"full_name":m.REPO}}
+        job={"name":"browser","conclusion":"success","steps":[{"name":"Focused maintenance browser regression","conclusion":"success"}]}
+        record=("Master v"+e["version"]+" acceptance "+e["commit"]+" "+e["blob"]+" "+e["sha256"]+" "+str(RUN)).encode()
+        def responses(p):
+            if p.startswith("compare/"):return m.json_bytes({"status":"ahead"})
+            if "/jobs?" in p:return m.json_bytes({"jobs":[job]})
+            return m.json_bytes(run)
+        with patch.object(m,"api",side_effect=responses),patch.object(m,"remote_file",side_effect=lambda c,p:record if p.endswith("README.md") else source):
+            self.assertEqual(m.check_testing_evidence(e),source)
+            for key,bad in (("head_sha","c"*40),("conclusion","failure"),("head_repository",{"full_name":"fork/rewards"})):
+                orig=run[key];run[key]=bad
+                with self.assertRaises(ValueError):m.check_testing_evidence(e)
+                run[key]=orig
+            job["steps"][0]["conclusion"]="skipped"
+            with self.assertRaises(ValueError):m.check_testing_evidence(e)
+            job["steps"][0]["conclusion"]="success"
+            with self.assertRaises(ValueError):m.check_testing_evidence({**e,"sha256":"0"*64})
+        run.update(head_branch="launcher-dev",path=".github/workflows/launcher-browser.yml")
+        job.update(name="launcher",steps=[{"name":"Select release scope","conclusion":"success"}])
+        def reuse(p):return m.json_bytes({"jobs":[job]} if "/jobs?" in p else {"workflow_runs":[run]})
+        with patch.object(m,"api",side_effect=reuse):
+            self.assertTrue(m.reusable_ci(COMMIT))
+            self.assertFalse(m.reusable_ci("d"*40))
+            job["steps"][0]["conclusion"]="skipped"
+            self.assertFalse(m.reusable_ci(COMMIT))
+            job["steps"][0]["conclusion"]="success";run["conclusion"]="failure"
+            self.assertFalse(m.reusable_ci(COMMIT))
+        print("Exact functional acceptance and successful same-SHA CI reuse gates PASS",flush=True)
+
     def test_two_phase(self):
         data,run,art,_=fixture()
         old={"version":"0.6.0-dev-"+"b"*12,"path":"companion/launcher/releases/0.6.0-dev-"+"b"*12+".js","sha256":"0"*64}
