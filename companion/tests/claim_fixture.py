@@ -1061,8 +1061,11 @@ submit.addEventListener('click',()=>{{window.finalActions++;document.querySelect
             raise AssertionError("baseline unexpectedly passed separate-stage acceptance")
         # Candidate direct exact visible confirmation, including interrupted
         # pre-final lineage, queued/manual, pending, and explicitly isolated flag.
-        for mode in ("processing","queued","pending","flag"):
+        for mode in ("processing","queued","pending","flag","retained-root"):
             seed(mode=mode)
+            if mode=="retained-root":
+                page.evaluate("""()=>{const root=document.createElement('div');root.className='bcr-redemption';root.hidden=true;root.innerHTML='<form id="new_workflow_data"><div class="step step_active"><input class="wizard-serial-number"></div></form>';document.body.prepend(root);}""")
+            page.evaluate("""()=>{for(const name of ['mousedown','input','change','keydown','submit'])document.querySelector('main').addEventListener(name,()=>window.merchantActions++);}""")
             before=cache()
             load("15.6")
             idle()
@@ -1111,13 +1114,22 @@ submit.addEventListener('click',()=>{{window.finalActions++;document.querySelect
         load("15.6")
         review()
         assert page.evaluate("window.nextActions===1&&window.finalActions===0&&window.emailEvents===0")
+        # Final intent is checked again after the pre-click mousedown.
+        seed(entry)
+        load("15.6")
+        page.evaluate("""p=>document.querySelector('[name=commit]').addEventListener('mousedown',()=>{const a=JSON.parse(localStorage.getItem(p+'active'));a.ts++;localStorage.setItem(p+'active',JSON.stringify(a));})""",prefix)
+        review()
+        assert page.evaluate("window.nextActions===1&&window.finalActions===0")
+        assert json.loads(cache()["queue"])[0]["state"]=="pending"
         # Visible confirmation cannot authorize a conflicting or ambiguous write.
-        for mode in ("wrong-active","other-pending","duplicate","history-conflict","wrong-source","hidden-source","ambiguous-source","foreign-campaign","host","legacy-lock","shared-lock","changed-context"):
+        for mode in ("wrong-active","other-pending","duplicate","history-conflict","wrong-source","hidden-source","ambiguous-source","multiple-confirmation","active-challenge","foreign-campaign","host","legacy-lock","shared-lock","changed-context","changed-cache"):
             seed(mode=mode)
             load("15.6")
             if mode=="wrong-source": page.locator("#eligible").evaluate("(el,code)=>el.textContent='Eligible Card: '+code",OTHER)
             if mode=="hidden-source": page.locator("#eligible").evaluate("el=>el.hidden=true")
             if mode=="ambiguous-source": page.locator("#eligible").evaluate("(el,code)=>el.textContent+=' Eligible Card: '+code",OTHER)
+            if mode=="multiple-confirmation": page.evaluate("()=>document.body.append(document.querySelector('.confirmation-block').cloneNode(true))")
+            if mode=="active-challenge": page.evaluate("()=>{const frame=document.createElement('iframe');frame.title='recaptcha challenge';document.body.append(frame);}")
             if mode=="foreign-campaign": page.evaluate("document.body.dataset.slug='CA1126OTHER'")
             if mode=="host": page.evaluate("()=>{const el=document.createElement('div');el.id='rewards-companion-dev';document.body.append(el)}")
             if mode=="legacy-lock": page.evaluate("p=>localStorage.setItem(p+'lock',JSON.stringify({tab:'other',ts:1}))",prefix)
@@ -1125,13 +1137,19 @@ submit.addEventListener('click',()=>{{window.finalActions++;document.querySelect
                 page.evaluate("()=>{navigator.locks.request('bs_rewards:companion:data-v1',()=>new Promise(r=>window.releaseFixture=r));}")
                 page.wait_for_function("typeof window.releaseFixture==='function'")
             if mode=="changed-context": page.evaluate("""()=>{const digest=crypto.subtle.digest.bind(crypto.subtle);crypto.subtle.digest=async(...args)=>{const h=await digest(...args);document.querySelector('#eligible').textContent='Eligible Card: changed';return h;};}""")
+            if mode=="changed-cache": page.evaluate("""p=>{const digest=crypto.subtle.digest.bind(crypto.subtle);crypto.subtle.digest=async(...args)=>{const h=await digest(...args);const q=JSON.parse(localStorage.getItem(p+'queue'));q[1].note='external change';localStorage.setItem(p+'queue',JSON.stringify(q));return h;};}""",prefix)
             before=cache()
             if mode=="legacy-lock":
                 page.once("dialog",lambda d:d.accept())
                 page.locator("#bsplay").click()
                 page.wait_for_timeout(150)
             else: review()
-            assert cache()==before and page.evaluate("window.merchantActions===0"),mode
+            after=cache()
+            if mode=="changed-cache":
+                assert all(after[k]==before[k] for k in ("active","history","giftcards","email","auto"))
+                assert json.loads(after["queue"])[1]["note"]=="external change"
+            else: assert after==before,mode
+            assert page.evaluate("window.merchantActions===0"),mode
             if mode=="shared-lock": page.evaluate("releaseFixture()")
         for field in ("giftcards","history","queue","active"):
             for mode in ("throw","ignore"):

@@ -853,7 +853,7 @@
         const page=PAGE.successRoot();
         if (!page||!PAGE.successFingerprintOK()||PAGE.slug()!==currentSlug) return fail('Unrecognized success');
         const roots=$$('.confirmation-block',page).filter(successVisible);
-        if (roots.length!==1) return fail('Ambiguous confirmation');
+        if (roots.length!==1||$('.confirmation-block').filter(successVisible).length!==1) return fail('Ambiguous confirmation');
         const root=roots[0],containers=$$('.codes-container',root).filter(successVisible);
         if (containers.length!==1) return fail('Ambiguous credential fields');
         const aliases={'BONUS CODE':'number','GIFT CARD NUMBER':'number','CARD NUMBER':'number','CODE':'number','PIN':'pin','GIFT CARD PIN':'pin','CARD PIN':'pin'};
@@ -942,11 +942,11 @@
         DOM.controls(root).find(el => /CLAIM\s+ANOTHER/i.test(upper(el.value || el.textContent))) || null;
     },
     done() {
-      const root = PAGE.root() || PAGE.successRoot() || document;
-      const confirmation = $('.confirmation-block', root);
-      if (confirmation && visible(confirmation)) return true;
-      const claim = DOM.claimAnother();
-      return !!(claim && visible(claim));
+      // A retained entry root must not mask a distinct visible confirmation.
+      // Recognition routes to the strict parser; it is not proof of success.
+      const roots=[PAGE.successRoot(),PAGE.root()].filter(Boolean);
+      if (roots.some(root=>$('.confirmation-block,.btn-claim-another-code',root).some(successVisible))) return true;
+      return false;
     },
     errorText() {
       const root = PAGE.root() || document;
@@ -1855,7 +1855,7 @@
     return target;
   }
 
-  const manualStageStop=()=>UI.status('Merchant advanced to email; exact source is not verified for assistance. Use ordinary merchant controls manually, then Capture / Verify result. Queue preserved.','pending');
+  const manualStageStop=()=>UI.status('Merchant advanced to email; exact source is not verified for assistance. Use ordinary merchant controls manually, then use the companion main button to capture the visible result. Queue preserved.','pending');
 
   function recoveryIdentity(binding,exact=false) {
     if (!binding) return true;
@@ -2349,7 +2349,13 @@
             return false;
           }
 
-          if (APPCTL.stopRequested||!ownsLegacy(currentSlug)||!identity(true)||DOM.errorText()||CAP.challengeVisible()||DOM.submit()!==submit||!DOM.click(submit,()=>identity(true)&&DOM.submit()===submit&&!DOM.errorText()&&!CAP.challengeVisible())) {
+          const intent=recoverySnapshot(currentSlug);
+          const finalReady=()=>intent.target?.id===item.id&&intent.target.code===cur&&
+            intent.active?.phase==='submitted'&&intent.active.ts===submittedAt&&
+            intent.target.submitted===submittedAt&&unchangedRecovery(currentSlug,intent)&&
+            !APPCTL.stopRequested&&ownsLegacy(currentSlug)&&identity(true)&&DOM.submit()===submit&&
+            !DOM.errorText()&&!CAP.challengeVisible();
+          if (!finalReady()||!DOM.click(submit,finalReady)) {
             UI.status('Final submission boundary interrupted — verify pending before continuing','pending');
             return false;
           }
