@@ -1,0 +1,313 @@
+{
+  "date": "2026-12-02",
+  "products": [
+    {
+      "merchant": "American Eagle",
+      "name": "American Eagle Outfitters eGift Card",
+      "denomination": "$5 - $500",
+      "artwork": "https://assets.incomm.com/product/799366189626/digital/asset_email_web/v7/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Applebee's®",
+      "name": "Applebee's® eGift Card",
+      "denomination": "$10 - $250",
+      "artwork": "https://assets.incomm.com/product/196742029093/digital/asset_email_web/v5/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Ardene",
+      "name": "Ardene eGift Card",
+      "denomination": "$5 - $250",
+      "artwork": "https://assets.incomm.com/product/799366327646/digital/asset_email_web/v12/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Banana Republic",
+      "name": "Banana Republic eGift Card",
+      "denomination": "$10 - $500",
+      "artwork": "https://assets.incomm.com/product/799366388425/digital/asset_email_web/v4/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Blizzard Battle.net",
+      "name": "Blizzard Battlenet eGift Card $30",
+      "denomination": "$30",
+      "artwork": "https://assets.incomm.com/product/196742117943/digital/asset_email_web/v7/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Blizzard Battle.net",
+      "name": "Blizzard Battlenet eGift Card $60",
+      "denomination": "$60",
+      "artwork": "https://assets.incomm.com/product/196742117950/digital/asset_email_web/v6/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Blizzard Battle.net",
+      "name": "Blizzard Battlenet eGift Card $100",
+      "denomination": "$100",
+      "artwork": "https://assets.incomm.com/product/196742117967/digital/asset_email_web/v5/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Boston Pizza",
+      "name": "Boston Pizza eGift Card",
+      "denomination": "$25 - $250",
+      "artwork": "https://assets.incomm.com/product/196742132953/digital/asset_email_web/v11/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "NHLShop.ca",
+      "name": "NHLShop.ca eGift Card",
+      "denomination": "$10 - $500",
+      "artwork": "https://assets.incomm.com/product/196742131611/digital/asset_email_web/v2/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Cineplex",
+      "name": "Cineplex eGift Card",
+      "denomination": "$5 - $500",
+      "artwork": "https://assets.incomm.com/product/799366189633/digital/asset_email_web/v6/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Cora Breakfast and Lunch",
+      "name": "Cora Breakfast and Lunch",
+      "denomination": "$10 - $250",
+      "artwork": "https://assets.incomm.com/product/196742171488/digital/asset_email_web/v4/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Fanatics",
+      "name": "Fanatics eGift Card",
+      "denomination": "$25 - $500",
+      "artwork": "https://assets.incomm.com/product/799366854081/digital/asset_email_web/v3/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Foodtastic",
+      "name": "Foodtastic eGift Card",
+      "denomination": "$25 - $500",
+      "artwork": "https://assets.incomm.com/product/196742063714/digital/asset_email_web/v4/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "DAVIDsTEA",
+      "name": "DAVIDs TEA Inc",
+      "denomination": "$5 - $250",
+      "artwork": "https://assets.incomm.com/product/799366416005/digital/asset_email_web/v4/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Gap",
+      "name": "Gap eGift Card",
+      "denomination": "$10 - $500",
+      "artwork": "https://assets.incomm.com/product/799366388432/digital/asset_email_web/v6/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Golf Town",
+      "name": "Golf Town",
+      "denomination": "$5 - $500",
+      "artwork": "https://assets.incomm.com/product/196742006599/digital/asset_email_web/v2/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "H&M",
+      "name": "H&M eGift Card",
+      "denomination": "$25 - $500",
+      "artwork": "https://assets.incomm.com/product/799366963776/digital/asset_email_web/v2/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "HomeSense",
+      "name": "HomeSense eGift Card",
+      "denomination": "$5 - $500",
+      "artwork": "https://assets.incomm.com/product/799366507567/digital/asset_email_web/v2/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "IHOP Canada",
+      "name": "IHOP Canada eGift Card",
+      "denomination": "$10 - $250",
+      "artwork": "https://assets.incomm.com/product/196742029116/digital/asset_email_web/v7/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Indigo",
+      "name": "Indigo eGift Card",
+      "denomination": "$10 - $500",
+      "artwork": "https://assets.incomm.com/product/799366048282/digital/asset_email_web/v5/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Kobo",
+      "name": "Kobo eGift Card",
+      "denomination": "$10 - $100",
+      "artwork": "https://assets.incomm.com/product/799366148036/digital/asset_email_web/v7/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "La Cage – Brasserie sportive",
+      "name": "La Cage – Brasserie sportive",
+      "denomination": "$10 - $250",
+      "artwork": "https://assets.incomm.com/product/196742165333/digital/asset_email_web/v4/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Marshalls",
+      "name": "Marshalls eGift Card",
+      "denomination": "$5 - $500",
+      "artwork": "https://assets.incomm.com/product/799366507574/digital/asset_email_web/v2/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Nexon",
+      "name": "Nexon eGift Card $10",
+      "denomination": "$10",
+      "artwork": "https://assets.incomm.com/product/196742030556/digital/asset_email_web/v4/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Nexon",
+      "name": "Nexon eGift Card $25",
+      "denomination": "$25",
+      "artwork": "https://assets.incomm.com/product/196742030563/digital/asset_email_web/v4/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Nexon",
+      "name": "Nexon eGift Card $50",
+      "denomination": "$50",
+      "artwork": "https://assets.incomm.com/product/196742030570/digital/asset_email_web/v4/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Nexon",
+      "name": "Nexon eGift Card $100",
+      "denomination": "$100",
+      "artwork": "https://assets.incomm.com/product/196742030587/digital/asset_email_web/v5/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Nintendo",
+      "name": "Nintendo eGift Card $10",
+      "denomination": "$10",
+      "artwork": "https://assets.incomm.com/product/799366883678/digital/asset_email_web/v8/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Nintendo",
+      "name": "Nintendo eGift Card $25",
+      "denomination": "$25",
+      "artwork": "https://assets.incomm.com/product/799366486848/digital/asset_email_web/v8/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Nintendo",
+      "name": "Nintendo eGift Card $50",
+      "denomination": "$50",
+      "artwork": "https://assets.incomm.com/product/799366255635/digital/asset_email_web/v10/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Old Navy",
+      "name": "Old Navy eGift Card",
+      "denomination": "$10 - $500",
+      "artwork": "https://assets.incomm.com/product/799366388449/digital/asset_email_web/v7/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Reitmans",
+      "name": "Reitmans Canada Limited Gift Card",
+      "denomination": "$5 - $500",
+      "artwork": "https://assets.incomm.com/product/799366902454/digital/asset_email_web/v4/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "RW&CO",
+      "name": "RW&CO Gift Card",
+      "denomination": "$5 - $500",
+      "artwork": "https://assets.incomm.com/product/799366902430/digital/asset_email_web/v1/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Reitmans",
+      "name": "Reitmans Canada Limited eGift Card",
+      "denomination": "$5 - $500",
+      "artwork": "https://assets.incomm.com/product/799366926306/digital/asset_email_web/v2/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Sephora",
+      "name": "Sephora eGift Card",
+      "denomination": "$10 - $250",
+      "artwork": "https://assets.incomm.com/product/799366942399/digital/asset_email_web/v9/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "St-Hubert",
+      "name": "St-Hubert",
+      "denomination": "$10 - $250",
+      "artwork": "https://assets.incomm.com/product/196742177589/digital/asset_email_web/v3/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Subway",
+      "name": "Subway eGift Card",
+      "denomination": "$5 - $250",
+      "artwork": "https://assets.incomm.com/product/196742043389/digital/asset_email_web/v2/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Tim Hortons",
+      "name": "Tims® Gift Card",
+      "denomination": "$5 - $100",
+      "artwork": "https://assets.incomm.com/product/196742040067/digital/asset_email_web/v11/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Winners",
+      "name": "Winners eGift Card",
+      "denomination": "$5 - $500",
+      "artwork": "https://assets.incomm.com/product/799366507550/digital/asset_email_web/v2/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Xbox",
+      "name": "Xbox eGift Card $15",
+      "denomination": "$15",
+      "artwork": "https://assets.incomm.com/product/799366435624/digital/asset_email_web/v4/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Xbox",
+      "name": "Xbox eGift Card $25",
+      "denomination": "$25",
+      "artwork": "https://assets.incomm.com/product/799366446347/digital/asset_email_web/v8/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Xbox",
+      "name": "Xbox eGift Card $50",
+      "denomination": "$50",
+      "artwork": "https://assets.incomm.com/product/799366355700/digital/asset_email_web/v8/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Xbox",
+      "name": "Xbox eGift Card $75",
+      "denomination": "$75",
+      "artwork": "https://assets.incomm.com/product/799366436409/digital/asset_email_web/v4/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    },
+    {
+      "merchant": "Xbox",
+      "name": "Xbox eGift Card $100",
+      "denomination": "$100",
+      "artwork": "https://assets.incomm.com/product/799366450252/digital/asset_email_web/v8/en/digitalfile_a_img_prd_300_190/digitalfile_a_img_prd_300_190.png",
+      "provenance": "captured InComm artwork"
+    }
+  ]
+}
