@@ -74,7 +74,7 @@
         return { ...diagnosticExtras(e), version: typeof e.version === 'string' && /^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(e.version) ? e.version : 'legacy', event: e.event, at: e.at, seq: e.seq, session: e.session, stage: e.stage, outcome: e.outcome,
             ...(roles.includes(e.role) ? { role: e.role } : {}),
             ...(['manual', 'automatic', 'observer'].includes(e.source) ? { source: e.source } : {}),
-            ...Object.fromEntries(['visible', 'enabled', 'queued', 'unresolved', 'mutations'].filter(k => Number.isSafeInteger(e[k]) && e[k] >= 0 && e[k] <= 100000).map(k => [k, e[k]])),
+            ...Object.fromEntries(['visible', 'enabled', 'nativeDisabled', 'nativeEnabled', 'recognitionRejected', 'queued', 'unresolved', 'mutations'].filter(k => Number.isSafeInteger(e[k]) && e[k] >= 0 && e[k] <= 100000).map(k => [k, e[k]])),
             ...(reasons.includes(e.reason) ? { reason: e.reason } : {}),
             ...(e.event === 'SCAN' && scanFormats.includes(e.format) ? { format: e.format } : {}),
             ...Object.fromEntries(e.event === 'SCAN' ? ['decodedLength','digitCount'].filter(k => Number.isSafeInteger(e[k]) && e[k] >= 0 && e[k] <= 4096).map(k => [k, e[k]]) : []),
@@ -374,11 +374,14 @@
         const welcome = unique(controls.filter(e => label(e) === OTR.labels.welcome && !e.disabled));
         const barcode = unique(all(OTR.selectors.barcode, scope).filter(e => visible(e) && ['text','tel','number'].includes(e.type)));
         const emails = all('input[type=email]', scope).filter(visible);
-        const next = unique(controls.filter(e => label(e) === OTR.labels.next && !e.disabled && e.getAttribute('aria-disabled') !== 'true'));
+        const next = unique(controls.filter(e => label(e) === OTR.labels.next && !e.disabled && !e.matches(':disabled') && e.getAttribute('aria-disabled') !== 'true'));
         const saveControls = controls.filter(e => label(e) === OTR.labels.save);
         // Recognize the native Save for observation only, including default-submit buttons.
-        const nativeSave = unique(saveControls.filter(e => !e.disabled && e.getAttribute('aria-disabled') !== 'true'));
-        const evidence = { save: saveControls.length, next: controls.filter(e => label(e) === OTR.labels.next).length, nativeSave: nativeSave ? 1 : 0, nextEnabled: next ? 1 : 0 };
+        const nativeSave = unique(saveControls.filter(e => !e.disabled && !e.matches(':disabled') && e.getAttribute('aria-disabled') !== 'true'));
+        const nextControls=controls.filter(e=>label(e)===OTR.labels.next);
+        const nativeEnabled=e=>!e.disabled&&!e.matches(':disabled')&&e.getAttribute('aria-disabled')!=='true';
+        const evidence = { save: saveControls.length, next: nextControls.length, nativeSave: nativeSave ? 1 : 0, nextEnabled: next ? 1 : 0,
+            saveNativeEnabled:saveControls.filter(nativeEnabled).length,nextNativeEnabled:nextControls.filter(nativeEnabled).length };
         const submit = unique(controls.filter(e => label(e) === OTR.labels.submit || label(e) === OTR.labels.showEmail || e.name === 'commit'));
         if (welcome) {
             return { stage: 'welcome', form, welcome };
@@ -574,7 +577,7 @@
         if (sig === lastControlSignature) { return; }
         lastControlSignature = sig;
         for (const role of ['save', 'next']) {
-            log('CONTROL', p.stage, 'observed', { role, source, matches: p.evidence[role], visible: p.evidence[role], enabled: role === 'save' ? p.evidence.nativeSave : p.evidence.nextEnabled, ...(w.diagnosticLevel==='aggressive'?{structure:{saveCandidates:p.evidence.save,nextCandidates:p.evidence.next,enabledSave:p.evidence.nativeSave,enabledNext:p.evidence.nextEnabled}}:{}) });
+            log('CONTROL', p.stage, 'observed', { role, source, matches: p.evidence[role], visible: p.evidence[role], enabled: role === 'save' ? p.evidence.nativeSave : p.evidence.nextEnabled, nativeEnabled:p.evidence[role+'NativeEnabled'], nativeDisabled:p.evidence[role]-p.evidence[role+'NativeEnabled'], recognitionRejected:Math.max(0,p.evidence[role+'NativeEnabled']-(role==='save'?p.evidence.nativeSave:p.evidence.nextEnabled)), ...(w.diagnosticLevel==='aggressive'?{structure:{saveCandidates:p.evidence.save,nextCandidates:p.evidence.next,enabledSave:p.evidence.nativeSave,enabledNext:p.evidence.nextEnabled}}:{}) });
         }
     }
     const current = () => w.rows.find(r => r.id === w.current);
@@ -1001,6 +1004,7 @@
                     catch (error) { captureChecked = true; throw error; }
                 }
             }
+            if (p.stage === 'barcode') { controlsLog(p, 'observer'); }
             if (p.stage === 'unknown' && bound) { return; }
             if (p.stage === 'error' || p.stage === 'unknown') {
                 if (!paused) { log('STOP', p.stage, 'stop', { reason: p.stage === 'error' ? 'NATIVE_ERROR' : 'UNSUPPORTED' }); }

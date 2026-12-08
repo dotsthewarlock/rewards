@@ -10,21 +10,24 @@ NEW=(ROOT/"Reward_Redemption_v0.5.1.user.js").read_text()
 URL="https://prepaidrewards.ca/CA1126PKIZ"
 KEY="otr:CA1126PKIZ:v1"
 CODE="0"*29+"1"
-ID=hashlib.sha256(CODE.encode()).hexdigest()
-def state(prepared=False):
-    return {"schemaVersion":1,"campaign":"CA1126PKIZ","revision":0,"email":"","autoPrepare":False,"diagnosticLevel":"standard","rows":[{"id":ID,"last4":"0001","code":CODE,"state":"prepared" if prepared else "queued","at":int(time.time()*1000)-1000}],"current":ID,"rewards":[],"events":[],"view":{"mode":"compact","width":"compact","tab":"queue"}}
+ID=hashlib.sha256(('CA1126PKIZ:'+CODE).encode()).hexdigest()
+def state(prepared=False,auto=False):
+    return {"schemaVersion":1,"campaign":"CA1126PKIZ","revision":0,"email":"","autoPrepare":auto,"diagnosticLevel":"standard","rows":[{"id":ID,"last4":"0001","code":CODE,"state":"prepared" if prepared else "queued","at":int(time.time()*1000)-1000}],"current":ID,"rewards":[],"events":[],"view":{"mode":"compact","width":"compact","tab":"queue"}}
 def fixture(mode):
     save=("<button type='button' id='save'>Save</button>" if mode=="button" else "<button id='save'>Save</button>") if mode!="next" else ""
-    return """<!doctype html><html><head><link rel="icon" href="data:,"><style>body{font:16px sans-serif}main{max-width:620px}button,input{display:inline-block;margin:8px;min-height:32px}</style></head><body><main class="bcr-redemption"><form id="new_workflow_data"><div class="step step_active" id="barcode"><div id="target_codes"><input class="wizard-serial-number" id="code" type="text"></div>"""+save+"""<input id="next" type="button" value="Next"><div id="target_errors"></div></div><div id="email" class="step" hidden><input type="email" id="mail"><input type="email" id="confirm"><button id="final" type="submit">Submit</button></div></form></main><script>
+    if mode=='delayed': save="<button id='save' hidden>Save</button>"
+    return """<!doctype html><html><head><link rel="icon" href="data:,"><style>[hidden]{display:none!important}body{font:16px sans-serif}main{max-width:620px}button,input{display:inline-block;margin:8px;min-height:32px}</style></head><body><main class="bcr-redemption"><form id="new_workflow_data"><div class="step step_active" id="barcode"><div id="target_codes"><input class="wizard-serial-number" id="code" type="text"></div>"""+save+"""<input id="next" type="button" value="Next"><div id="target_errors"></div></div><div id="email" class="step" hidden><input type="email" id="mail"><input type="email" id="confirm"><button id="final" type="submit">Submit</button></div></form></main><script>
     window.counts={save:0,next:0,final:0,unexpected:0}; window.valid=false;
     const form=document.querySelector('form'), code=document.getElementById('code'), save=document.getElementById('save'), next=document.getElementById('next'), barcode=document.getElementById('barcode'), email=document.getElementById('email'), final=document.getElementById('final');
     function saved(){counts.save++;valid=code.value.length===30;if(!valid){document.getElementById('target_errors').innerHTML='<div class="alert">Native validation rejected</div>';}}
     if(save&&save.type==='button')save.addEventListener('click',saved);
+    if(save&&save.hidden){next.disabled=true;code.addEventListener('input',()=>setTimeout(()=>{save.hidden=false},200),{once:true});}
+    if(save&&save.hidden)form.addEventListener('submit',e=>{if(e.submitter===save)setTimeout(()=>{if(valid){save.hidden=true;next.disabled=false}},350);});
     next.addEventListener('click',()=>{counts.next++;if(valid||(!save&&code.value.length===30)){barcode.hidden=true;barcode.classList.remove('step_active');email.hidden=false;email.classList.add('step_active');}});
     form.addEventListener('submit',e=>{e.preventDefault();if(e.submitter===save&& !barcode.hidden){saved();}else if(e.submitter===final&&!email.hidden){counts.final++;}else{counts.unexpected++;}});
     </script></body></html>"""
 INIT="""window.__roots=[];const real=Element.prototype.attachShadow;Element.prototype.attachShadow=function(o){const r=real.call(this,o);__roots.push(r);return r};window.__storage={};window.GM_getValue=(k,f)=>__storage[k]??f;window.GM_setValue=(k,v)=>{__storage[k]=v};"""
-def launch(browser,source,mode="submit",width=1280,prepared=False):
+def launch(browser,source,mode="submit",width=1280,prepared=False,auto=False):
     ctx=browser.new_context(viewport={"width":width,"height":844},service_workers="block",reduced_motion="reduce")
     denied=[]
     def route(r):
@@ -32,9 +35,12 @@ def launch(browser,source,mode="submit",width=1280,prepared=False):
         else:denied.append(r.request.url);r.abort()
     ctx.route("**/*",route);ctx.add_init_script(INIT)
     p=ctx.new_page();errors=[];p.on("pageerror",lambda e:errors.append(str(e)));p.goto(URL)
-    p.evaluate("([k,v])=>__storage[k]=v",[KEY,json.dumps(state(prepared))])
+    p.evaluate("([k,v])=>__storage[k]=v",[KEY,json.dumps(state(prepared,auto))])
     p.evaluate("(s)=>(0,eval)(s)",source)
-    p.wait_for_function("()=>__roots[0]?.getElementById('action')&&!__roots[0].getElementById('action').disabled")
+    try:
+        p.wait_for_function("()=>__roots[0]?.getElementById('action')&&!__roots[0].getElementById('action').disabled",timeout=5000)
+    except Exception:
+        raise AssertionError({"errors":errors,"status":p.evaluate("()=>__roots[0]?.getElementById('status')?.textContent")})
     return ctx,p,denied,errors
 def prepare(p):
     p.evaluate("()=>__roots[0].getElementById('action').click()")
@@ -113,4 +119,17 @@ with sync_playwright() as pw:
     assert row(p)=="prepared"
     close(ctx,p,d,e)
     print("Wrong submitter fenced at barcode stage: PASS")
+    ctx,p,d,e=launch(browser,NEW,"delayed",auto=True)
+    p.wait_for_function("(code)=>document.querySelector('#code').value===code",arg=CODE)
+    p.locator("#save").wait_for(state="visible")
+    assert not p.locator("#next").is_enabled()
+    assert p.evaluate("()=>counts.save===0 && counts.next===0")
+    p.locator("#save").click()
+    p.wait_for_function("()=>!document.querySelector('#next').disabled")
+    p.wait_for_function("(key)=>{const s=JSON.parse(__storage[key]||'{}');return JSON.stringify(s).includes('nativeEnabled')}",arg=KEY+":diagnostics")
+    p.locator("#next").click()
+    assert p.locator("#email").is_visible() and row(p)=="prepared"
+    assert p.evaluate("()=>counts.save===1 && counts.next===1 && counts.final===0")
+    close(ctx,p,d,e)
+    print("Delayed Save appearance and Next enablement with automatic preparation: PASS")
     browser.close()
