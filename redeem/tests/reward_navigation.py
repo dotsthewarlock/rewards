@@ -65,7 +65,7 @@ def done(c,p,dest,denied,errors,expected):
     if expected:
         p.wait_for_url(expected,timeout=5000)
         assert dest==[(expected,None,"GET")],dest
-        assert p.evaluate("()=>document.referrer")===""
+        assert p.evaluate("()=>document.referrer")==""
     else:
         p.wait_for_timeout(400)
         assert not dest,dest
