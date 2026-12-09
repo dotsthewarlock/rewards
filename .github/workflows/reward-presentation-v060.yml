@@ -1,0 +1,92 @@
+name: Reward Redemption v0.6.0 consolidated presentation
+on:
+  push:
+    branches: [validate-reward-redemption-v0.6.0]
+    paths:
+      - '.github/workflows/reward-presentation-v060.yml'
+      - 'redeem/tests/**'
+      - 'redeem/Reward_Redemption_v0.6.0.user.js'
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: G1 exact artifact and scope preflight
+        shell: bash
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git hash-object redeem/Reward_Redemption_v0.5.0.user.js)" = f070cdfb1b363ada4ce453aaea4c1967f4c90d13
+          git show b7eec4f154301a26ffcc8ca557858f6725e38482:redeem/Reward_Redemption_v0.4.4.user.js > /tmp/rollback.user.js
+          test "$(git hash-object /tmp/rollback.user.js)" = 5f1971f747b42d47a3b2e7076cd29a61f03be57e
+          git diff --exit-code df205471eab4e350435d2619a83ac7cf08130f41 HEAD -- . ':!.github/workflows/reward-presentation-v060.yml' ':!redeem/tests/presentation_v060.py' ':!redeem/Reward_Redemption_v0.6.0.user.js'
+          node --check redeem/Reward_Redemption_v0.6.0.user.js
+          test "$(git hash-object redeem/Reward_Redemption_v0.5.3.user.js)" = e7717ef7630ff9260ca2b5a4fb90b37655776be7
+          python -m py_compile redeem/tests/presentation_v060.py
+          node --check redeem/Reward_Redemption_v0.5.0.user.js
+          node --check /tmp/rollback.user.js
+          python -m py_compile redeem/tests/ci_flow_01.py
+      - name: Pinned validation environment and advisories
+        run: |
+          python -m venv /tmp/rr-validate
+          /tmp/rr-validate/bin/python -m pip install --only-binary=:all: pip==26.3
+          /tmp/rr-validate/bin/python -m pip install --only-binary=:all: playwright==1.65.3 greenlet==3.5.6
+          /tmp/rr-validate/bin/python -m pip check
+          /tmp/rr-validate/bin/python - <<'PY'
+          import json, subprocess, urllib.request
+          packages=json.loads(subprocess.check_output(["/tmp/rr-validate/bin/python","-m","pip","list","--format=json"]))
+          queries=[{"package":{"ecosystem":"PyPI","name":p["name"]},"version":p["version"]} for p in packages]
+          req=urllib.request.Request("https://api.osv.dev/v1/querybatch",data=json.dumps({"queries":queries}).encode(),headers={"Content-Type":"application/json"})
+          with urllib.request.urlopen(req,timeout=60) as response:
+              results=json.load(response)["results"]
+          assert len(results)==len(packages)
+          findings=[(p["name"],p["version"],[v["id"] for v in r.get("vulns",[])]) for p,r in zip(packages,results) if r.get("vulns")]
+          print("advisory findings",findings)
+          assert not findings,"Advisories require scoped disposition"
+          PY
+          echo /tmp/rr-validate/bin >> "$GITHUB_PATH"
+      - name: Bounded browser provisioning
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          set -eu
+          probe='from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(); print("Chromium",b.version); assert b.version=="159.0.8154.6"; b.close(); p.stop()'
+          if timeout --kill-after=5s 90s python -m playwright install --only-shell chromium && timeout --kill-after=5s 15s python -c "$probe"; then
+            echo "HEADLESS_ONLY_COMPATIBILITY=pass"
+          else
+            echo "HEADLESS_ONLY_COMPATIBILITY=fallback"
+            timeout --kill-after=5s 120s python -m playwright install --with-deps chromium
+            timeout --kill-after=5s 15s python -c "$probe"
+          fi
+      - name: G2-G3 matched hosted screenshots and presentation acceptance
+        run: python redeem/tests/presentation_v060.py
+      - name: G4 affected claim progression and navigation
+        run: |
+          sed 's/Reward_Redemption_v0.5.2.user.js/Reward_Redemption_v0.6.0.user.js/' redeem/tests/barcode_progression.py > /tmp/progression-v060.py
+          python /tmp/progression-v060.py
+          sed 's/Reward_Redemption_v0.5.3.user.js/Reward_Redemption_v0.6.0.user.js/' redeem/tests/reward_navigation.py > /tmp/navigation-v060.py
+          python /tmp/navigation-v060.py
+      - name: Reuse prior acceptance suite against exact new script
+        run: |
+          sed 's/Reward_Redemption_v0.5.0.user.js/Reward_Redemption_v0.6.0.user.js/' redeem/tests/ci_flow_01.py > /tmp/reward-acceptance-v060.py
+          python /tmp/reward-acceptance-v060.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: reward-v060-matched-visual
+          path: /tmp/reward-visual/
+          if-no-files-found: error
+          retention-days: 7
