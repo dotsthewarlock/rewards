@@ -61,8 +61,21 @@ def visit(browser,source,adapter,state,width,version):
         p.wait_for_function("()=>__roots[0]?.getElementById('auto')&&!__roots[0].getElementById('auto').disabled",timeout=5000)
     else:
         p.wait_for_function("()=>__roots[0]?.getElementById('zInventory')?.children.length>0",timeout=5000)
-    p.wait_for_timeout(550)
+    # Capture the settled native observation, not the initial pending projection.
+    if adapter=="zift" and state=="populated":
+        p.wait_for_function("()=>__roots[0].getElementById('zBalance').textContent==='$10.00'",timeout=8000)
+    elif adapter=="zift" and state=="error":
+        p.wait_for_function("()=>__roots[0].getElementById('zStatus').dataset.tone==='warning'",timeout=8000)
+    else:
+        p.wait_for_timeout(550)
     p.screenshot(path=str(OUT/f"{adapter}-{state}-{width}-{version}.png"),animations="disabled")
+    if state=="populated":
+        selector="#rewardRows details.group" if adapter=="otr" else "#zHistory"
+        p.evaluate("(s)=>{const d=__roots[0].querySelector(s);if(!d)throw Error('missing completed history');d.open=true}",selector)
+        p.screenshot(path=str(OUT/f"{adapter}-completed-{width}-{version}.png"),animations="disabled")
+        p.evaluate("(s)=>__roots[0].querySelector(s).open=false",selector)
+    if version=="candidate" and adapter=="zift" and state=="error":
+        assert p.evaluate("()=>__roots[0].getElementById('zPhase').textContent.includes('Balance needs review')")
     if version=="candidate":
         g=p.evaluate(GEOMETRY,adapter)
         assert g["width"]<=width and not g["overflow"] and not g["headOverflow"],g
