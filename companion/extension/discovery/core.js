@@ -39,6 +39,24 @@
     const step=el.closest('.step');
     return (!step||step.classList.contains('step_active'))&&el.ownerDocument.defaultView.getComputedStyle(el).pointerEvents!=='none';
   }
+  // Neutral form endpoints are valid. Any campaign evidence must be literal
+  // and consistent throughout the path, including behind a locale prefix.
+  function consistentPath(url,campaign){
+    return url.pathname.split('/').every(part=>{
+      if(!part)return true;
+      let decoded;
+      try{decoded=decodeURIComponent(part);}catch{return false;}
+      if(/[\\/%]/.test(decoded))return false;
+      return !/^CA\d{4}/i.test(decoded.trim())||part===campaign;
+    });
+  }
+  function allowedAction(doc,form,target){
+    try{
+      const url=new URL(form.action,doc.location.href);
+      return url.origin===target.origin&&isRegisteredCampaign(url.origin,target.campaign)&&
+        consistentPath(url,target.campaign);
+    }catch{return false;}
+  }
   function identity(doc){
     const url=new URL(doc.location.href),origin=url.origin;
     if(!allowedOrigin(origin))return null;
@@ -52,7 +70,7 @@
     const success=!!(confirmation&&qs(confirmation,selectors.rewardFields)&&qs(successRoot,selectors.another));
     const entryVisible=entry&&visible(form),successVisible=success&&visible(confirmation);
     // A neutral route supplies no campaign evidence. Never use a URL alone.
-    const conflict=!!((body&&!bodyMatch)||(segment&&!/^(en|fr)$/i.test(segment)&&
+    const conflict=!consistentPath(url,body||segment)||!!((body&&!bodyMatch)||(segment&&!/^(en|fr)$/i.test(segment)&&
       (!pathMatch||(bodyMatch&&body!==segment))));
     let stage='unknown',root=null;
     if(entry&&success){
@@ -111,5 +129,5 @@
     return {schema:'rewards.structural/1',origin,campaign:input.campaign,status:input.status,stage:input.stage,
       signals:Object.fromEntries(sig.map(k=>[k,input.signals[k]])),controls,labels:vocabulary.filter(x=>input.labels.includes(x))};
   }
-  globalThis.RewardsDiscovery=Object.freeze({origins,isRegisteredCampaign,selectors,vocabulary,allowedOrigin,slug,publicIdentity,publicLink,identity,report,validate,visible,actionable});
+  globalThis.RewardsDiscovery=Object.freeze({origins,isRegisteredCampaign,selectors,vocabulary,allowedAction,allowedOrigin,slug,publicIdentity,publicLink,identity,report,validate,visible,actionable});
 })();

@@ -38,7 +38,7 @@ test('six exact memberships, metadata and existing discovery-only identity',()=>
  assert.equal(R.byId(dec).deadline,'Dec 18, 2026');
 });
 test('membership alone cannot bind a target; mismatched and malformed paths blocked',()=>{
- for(const [b,p] of [[dec,nov],[nov,dec],[dec,'CA9999ABC'],['CA9999ABC',dec],[dec,'CA1226%56ANW'],[dec,dec.toLowerCase()],[dec,'CA1126PKIZ']]){
+ for(const [b,p] of [[dec,nov],[nov,dec],[dec,'en/'+nov],[dec,dec+'/'+nov],[dec,'CA9999ABC'],['CA9999ABC',dec],[dec,'CA1226%56ANW'],[dec,dec.toLowerCase()],[dec,'CA1126PKIZ']]){
   const r=D.report(doc(b,p)); assert.equal(r.status,'conflict');assert.equal(r.campaign,null);
  }
  assert.equal(D.identity(doc('',dec)).status,'candidate');
@@ -51,4 +51,11 @@ test('membership alone cannot bind a target; mismatched and malformed paths bloc
  const epoch=globalThis.RewardsWorkspaceContract.contextEpoch(()=>crypto.randomUUID());
  epoch.sync(D.identity(doc(nov)));const prior=epoch.token;
  assert.ok(epoch.sync(D.identity(doc(dec))));assert.notEqual(prior,epoch.token);
+});
+
+test('form actions honor exact campaign and reject encoded ambiguity',()=>{
+ const target={origin,campaign:dec};
+ for(const action of ['/synthetic-only','/'+dec+'/en'])assert.ok(D.allowedAction(doc(dec),{action},target));
+ for(const action of ['/'+nov,'/en/'+nov,'/%43A1126VANW','/x%2F'+nov,'/%','/CA9999ABC','https://example.invalid/'])
+  assert.equal(D.allowedAction(doc(dec),{action},target),false);
 });

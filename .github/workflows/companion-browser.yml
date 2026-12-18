@@ -17,7 +17,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: git grep -nE 'origins\[|\.origins\b|0\.6\.0' -- companion/extension || true
       - run: npm test --prefix companion
       - uses: actions/setup-python@v5
         with:
@@ -31,6 +30,11 @@ jobs:
         env:
           COMPANION_EXTENSION_DIR: companion/.build/packaged-extension
       - run: python companion/tests/bookmarklet_browser_test.py
+      - name: Verify rollback and record candidate digest
+        run: |
+          git show 946ad3bf8b2ef44e507d0db70575bb72d9753fe0:companion/launcher/releases/0.6.0-dev-1713e98e643e/rewards-companion-0.6.0-dev-1713e98e643e-development.zip > "$RUNNER_TEMP/rollback.zip"
+          echo "8626b400aa71a66ad5a4c80571c26945b20265caa40d157c621866c836aa18d8  $RUNNER_TEMP/rollback.zip" | sha256sum -c -
+          sha256sum companion/.build/development/*-extension.zip
       - uses: actions/upload-artifact@v4
         with:
           name: companion-development-${{ github.sha }}

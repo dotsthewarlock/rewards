@@ -131,6 +131,8 @@ def exercise_final(page, ctx, root: Path):
         "document.querySelector('#final').insertAdjacentHTML('beforeend','<div role=dialog>Choose a product</div>')",
         "document.querySelector('#final').insertAdjacentHTML('beforeend','<iframe title=\\\"recaptcha challenge\\\" style=\\\"width:100px;height:100px\\\"></iframe>')",
         "document.querySelector('form').action='https://unrelated.invalid/'",
+        "document.querySelector('form').action='/CA1226VANW/en'",
+        "document.querySelector('form').action='/en/CA9999ABC/claim'",
         "document.body.insertAdjacentHTML('beforeend','<main class=\"value-add wizard\"><div class=\"confirmation-block\" hidden><div class=\"codes-container\"></div></div><button class=\"btn-claim-another-code\" hidden>Claim Another</button></main>')",
         "document.querySelector('#final').classList.remove('step_active')",
     ):

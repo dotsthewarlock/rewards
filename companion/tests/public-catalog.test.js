@@ -13,7 +13,8 @@ test('exact public identity is independent of supported workflow mapping',()=>{
  const ids=slugs.map(s=>D.publicIdentity(origin,s));
  assert.equal(new Set(ids.map(i=>i.key)).size,6);
  assert.notEqual(D.publicIdentity('https://cardreward.ca',slugs[0]).key,ids[0].key);
- assert.equal(D.origins[origin],'CA1126VANW');
+ assert.deepEqual(D.origins[origin],['CA1126VANW','CA1226VANW']);
+ assert.equal(D.isRegisteredCampaign(origin,slugs[0]),false);
  for(const bad of ['ca1126wg1',' CA1126WG1','CA1126WG1 ','US1126WG1','CA1126WG1/'])assert.equal(D.publicIdentity(origin,bad),null);
  for(const bad of ['http://getmybonus.ca','https://getmybonus.ca.evil.invalid','https://getmybonus.ca/'])assert.equal(D.publicIdentity(bad,slugs[0]),null);
 });

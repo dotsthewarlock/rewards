@@ -21,7 +21,7 @@
       visibleNodes(id.root,'#target_errors,.form-error-inner').some(n=>n.textContent.trim()))return null;
     const form=one(visibleNodes(id.root,'form#new_workflow_data'));
     if(!form||form.method.toLowerCase()!=='post'||form.noValidate||!['','_self'].includes(form.target)||
-       new URL(form.action,doc.location.href).origin!==target.origin||form.matches(':invalid'))return null;
+       !D.allowedAction(doc,form,target)||form.matches(':invalid'))return null;
     const step=one(visibleNodes(form,'.step_active'));
     if(!step)return null;
     const active=el=>D.visible(el)&&el.form===form&&(!el.closest('.step')||el.closest('.step')===step);
@@ -107,7 +107,7 @@
        visibleNodes(id.root,'#target_errors,.form-error-inner').some(n=>n.textContent.trim()))return null;
     const form=one(visibleNodes(id.root,'form#new_workflow_data'));
     if(!form||form.method.toLowerCase()!=='post'||form.noValidate||!['','_self'].includes(form.target)||
-       new URL(form.action,doc.location.href).origin!==target.origin)return null;
+       !D.allowedAction(doc,form,target))return null;
     const step=one(visibleNodes(form,'.step_active'));
     if(!step)return null;
     const active=el=>D.visible(el)&&el.form===form&&(!el.closest('.step')||el.closest('.step')===step);
