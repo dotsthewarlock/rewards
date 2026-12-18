@@ -1,0 +1,44 @@
+// ==UserScript==
+// @name         Rewards Redemption (Testing)
+// @namespace    https://github.com/dotsthewarlock/rewards
+// @version      15.11.1
+// @description  Open the v15.11 workspace from Tampermonkey's menu. Testing only.
+// @match        https://getmybonus.ca/*
+// @match        https://cardreward.ca/*
+// @match        https://prepaidrewards.ca/*
+// @match        https://bonusrewards.ca/*
+// @match        https://cardbonuses.com/*
+// @noframes
+// @run-at       document-idle
+// @sandbox      DOM
+// @grant        GM_registerMenuCommand
+// @updateURL    none
+// @downloadURL  none
+// ==/UserScript==
+
+(() => {
+  'use strict';
+  const origins = new Set(['https://getmybonus.ca', 'https://cardreward.ca',
+    'https://prepaidrewards.ca', 'https://bonusrewards.ca', 'https://cardbonuses.com']);
+  const eligible = () => window.top === window && origins.has(location.origin);
+  if (!eligible()) return;
+  let owner, panel;
+  GM_registerMenuCommand('Open Rewards Redemption 15.11.1', () => {
+    if (!eligible() || document.visibilityState !== 'visible' || !document.body) return;
+    const active = window.__BS_REWARDS__;
+    const host = document.getElementById('bsp');
+    if (document.getElementById('rewards-companion-dev') ||
+        (owner ? active !== owner || !panel || host !== panel ||
+          owner.currentSlug !== (document.body.dataset.slug || '').trim().toUpperCase()
+          : active || host)) {
+      alert('Rewards workspace conflict. Keep the existing session and resolve unfinished claims before switching.');
+      return;
+    }
+    if (owner) return owner.invoke();
+    // Frozen v15.11 starts here. No execution before deliberate menu activation.
+/*ENGINE*/
+    // End frozen v15.11.
+    owner = window.__BS_REWARDS__;
+    panel = document.getElementById('bsp');
+  });
+})();
