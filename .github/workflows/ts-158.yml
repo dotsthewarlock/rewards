@@ -71,134 +71,206 @@ jobs:
           <a class="btn-claim-another-code" href="/{slug}">Claim another bonus</a>
           <div>Eligible Card: {code}</div><div>Bonus Serial Number: 0000</div></div></main></body>"""
           
-          page="""<body data-slug="CA1226VANW"><div class="bcr-redemption"><form method="post" action="/CA1226VANW/claim" id="new_workflow_data"><div class="step step_active"><input class="wizard-serial-number" name="serial" type="text"><input type="button" value="Next" disabled></div></form></div>
-          <script>
-          const form=document.forms[0],st=form.firstElementChild,serial=st.firstElementChild,n=st.lastElementChild
-          serial.oninput=()=>{n.disabled=false}
-          n.onclick=()=>{
-          serial.disabled=true;n.remove()
-          st.insertAdjacentHTML('beforeend','<input type=email id=workflow_data_email><input type=email id=workflow_data_email_confirmation><label><input type=checkbox id=workflow_data_terms_of_service>I have read and agree to all <a href="/CA1226VANW/terms">terms, privacy and usage policies</a> posted on this site</label><input type=submit name=commit value="Show &amp; Email Code">')
-          if(window.mode==='altered')st.querySelector('label').append(' + unrelated consent')
-          if(window.mode==='hidden')serial.hidden=true
-          if(window.mode==='drift')st.lastElementChild.onmousedown=()=>serial.value='9'.repeat(30)
-          }
-          form.onsubmit=e=>{
-          e.preventDefault()
-          if (!st.querySelector('input[type=checkbox]').checked||st.querySelector('input[type=email]').value!=='qa@example.invalid') throw Error('invalid confirmation')
-          const count=Number(localStorage.getItem('count')||0)+1
-          localStorage.setItem('count',count)
-          if(serial.value!==String(count).repeat(30))throw Error('replay')
-          location.href='/CA1226VANW/bonuses/'+count
-          }
-          </script></body>"""
-          def init(mode,version='15.8'):
-              data=new.read_text().replace("SCRIPT_VERSION = '15.8'","SCRIPT_VERSION = '"+version+"'")
-              rev='a'*40
-              m={'api':1,'revision':rev,'version':version,'previous':None,'sha256':sha(data.encode())}
-              if mode=='tamper':data+=';window.bad=true'
-              if mode=='api':m['api']=2
-              if mode=='path':m['version']='../bad'
-              if mode=='rollback':m['previous']='15.9'
-              envelope={'type':'file','path':str(root)+'/channel.json','encoding':'base64','content':base64.b64encode(json.dumps(m).encode()).decode()}
-              blob=base64.b64encode(data.encode()).decode()
-              return """(()=>{
-                const [mode,approval,url,envelope,blob,source,key]=%s;
-                window.mode=mode
-                window.calls=0
-                window.GM_xmlhttpRequest=opts=>{
-                  calls++
-                  if(!opts.anonymous||opts.redirect!=='error'||![approval,url].includes(opts.url))throw Error('unexpected request')
-                  const response=opts.url===approval?new TextEncoder().encode(JSON.stringify(envelope)).buffer:Uint8Array.from(atob(blob),x=>x.charCodeAt(0)).buffer
-                  queueMicrotask(()=>opts.onload({status:200,finalUrl:mode==='redirect'?'https://invalid.invalid':opts.url,response}))
-                }
-                if(!localStorage.getItem(key+'queue')){
-                  localStorage.setItem(key+'queue',JSON.stringify(Array.from({length:8},(_,i)=>({id:'q'+i,state:'queued',code:String(i+1).repeat(30)}))))
-                  localStorage.setItem(key+'auto',mode==='off'||mode==='rollback'?'0':'1')
-                  localStorage.setItem(key+'email','qa@example.invalid')
-                }
-                addEventListener('DOMContentLoaded',()=>{
-                  if(mode==='late'){const x=document.querySelector('.bcr-redemption');x.remove();setTimeout(()=>document.body.append(x),150)}
-                  if(mode==='competing'){let d=document.createElement('div');d.id='rewards-companion-dev';document.body.append(d)}
-                  ;(0,eval)(source);(0,eval)(source)
-                })
-              })()"""%json.dumps([mode,approval+'ts-v15-approved',raw+rev+'/'+str(root)+'/'+version+'.js',envelope,blob,loader,prefix])
           with sync_playwright() as pw:
               b=pw.chromium.launch()
               print(b.version,pw.chromium.executable_path)
-              errors=[]
+              p=b.new_page(service_workers='block')
+              p.set_default_timeout(3500)
+              unexpected=[]
+              p.on('dialog',lambda d:(unexpected.append(d.type),d.dismiss()))
+              p.on('pageerror',lambda e:unexpected.append(e.name))
               def route(r):
-                  url=r.request.url
-                  if r.request.method!='GET':errors.append('live request');return r.abort()
-                  if url==base:return r.fulfill(content_type='text/html',body=page)
-                  if url.startswith(base+'/bonuses/'):
-                      i=url.split('/')[-1]
-                      return r.fulfill(content_type='text/html',body=html.replace(code,i*30).replace(number,i*16))
-                  errors.append('unexpected url');r.abort()
-              def start(mode,version='15.8'):
-                  print('Test',mode,version)
-                  p=b.new_page(service_workers='block')
-                  p.set_default_timeout(6000)
-                  p.route('**/*',route)
-                  p.on('pageerror',lambda e:errors.append(e.name))
-                  p.on('dialog',lambda d:(errors.append(d.type),d.dismiss()))
-                  p.add_init_script(script=init(mode,version))
-                  p.goto(base)
-                  return p
-              def screen(p,label):
-                  data=base64.b64encode(p.screenshot(type='jpeg',quality=68)).decode()
-                  for i in range(0,len(data),3000):print('SCREEN'+label,data[i:i+3000])
-              for mode in ('tamper','api','redirect','path','competing'):
-                  p=start(mode)
-                  if mode!='competing':p.wait_for_selector('#bs-launch[role=alert]')
-                  assert not p.locator('#bsp').count() and not p.evaluate('!!window.bad')
-                  p.close()
-              for mode,version in [('off','15.8'),('off','15.9'),('rollback','15.8'),('late','15.8')]:
-                  p=start(mode,version)
-                  p.wait_for_selector('#bsfab')
-                  assert p.evaluate('calls===2 && window.__BS_REWARDS__.version')==version
-                  assert p.locator('#bsfab').count()==1 and not p.locator('#bsp').is_visible()
-                  if mode=='late':
-                      p.click('#bsfab');p.click('#bsplay')
-                      p.reload();p.wait_for_selector('#bsfab')
-                  if mode=='off' and version=='15.8':
-                      for width in (360,960):
-                          p.set_viewport_size({'width':width,'height':700})
-                          p.click('#bsfab');assert p.locator('#bsp').is_visible()
-                          screen(p,str(width))
-                          p.keyboard.press('Escape');assert not p.locator('#bsp').is_visible()
-                      screen(p,'closed')
-                  p.wait_for_timeout(2150)
-                  assert not p.input_value('.wizard-serial-number') and not p.evaluate("localStorage.getItem('count')")
-                  p.close()
-              for mode in ('altered','hidden','drift'):
-                  p=start(mode)
-                  p.wait_for_selector('#workflow_data_email')
-                  p.wait_for_timeout(1650)
-                  assert not p.evaluate("localStorage.getItem('count')")
-                  if mode!='drift':assert not p.is_checked('#workflow_data_terms_of_service')
-                  p.close()
-              assert not errors,errors
-              p=start('lock')
-              p.wait_for_function("localStorage.getItem('bs_rewards:CA1226VANW:lock')!==null")
-              assert p.evaluate("""()=>{window.__BS_REWARDS__.stop();window.dispatchEvent(new PageTransitionEvent('pagehide'));return !localStorage.getItem('bs_rewards:CA1226VANW:lock')}""")
-              p.close()
-              p=start('batch')
-              p.wait_for_selector('#bsfab')
-              p.click('#bsfab');p.click('#bsfab')
-              try:
-                  p.wait_for_url(base+'/bonuses/8',timeout=65000)
-                  p.wait_for_function("window.__BS_REWARDS__?.history.current().length===8")
-              except:
-                  print('Batch stopped',p.url,p.locator('#bsstatus').text_content(),errors)
-                  raise
-              assert p.evaluate("""()=>{const app=window.__BS_REWARDS__,g=app.giftCards.current()
-                return localStorage.count==='8'&&app.queue.current().every(x=>x.state==='complete')&&g.length===8&&new Set(g.map(x=>x.sourceRedemptionCode)).size===8&&g.every(x=>x.gcNumber===x.sourceRedemptionCode.slice(0,16))}""")
-              p.reload();p.wait_for_selector('#bsfab')
-              assert p.evaluate("localStorage.count==='8' && window.__BS_REWARDS__.history.current().length===8")
-              assert not errors,errors
-              print('Eight distinct document transitions verified')
+                  if r.request.url==base+'/bonuses/synthetic' and r.request.method=='GET':
+                      return r.fulfill(content_type='text/html',body=html)
+                  unexpected.append('network');r.abort()
+              p.route('**/*',route)
+              def setup(case):
+                  p.goto(base+'/bonuses/synthetic')
+                  p.evaluate("""([key,mode,code,entry])=>{
+                    localStorage.clear()
+                    window.nav=[];window.submits=0
+                    const put=(k,v)=>localStorage.setItem(key+k,JSON.stringify(v))
+                    const rows=Array.from({length:8},(_,i)=>({id:'id'+i,code:i?String(i).repeat(30):code,state:i?'queued':'pending'}))
+                    rows[0].submitted=42
+                    if(mode==='stale'){rows[0].state='queued';delete rows[0].submitted}
+                    if(mode==='last')rows.length=1
+                    if(mode==='ambiguous')rows[1].state='pending'
+                    if(mode==='duplicate')rows[1].code=code
+                    if(mode==='submitted')rows[1].submitted=9
+                    put('queue',rows);if(mode!=='stale')put('active',{id:'id0',code,ts:42,phase:'submitted'})
+                    put('auto',mode==='off'?0:1)
+                    const q=s=>document.querySelector(s),a=q('.btn-claim-another-code')
+                    if(mode==='blocked')put('lock',{tab:'foreign',ts:Date.now()})
+                    if(mode==='conflict')put('giftcards',[{sourceRedemptionCode:code,gcNumber:'x',gcPin:'y'}])
+                    if(mode==='missing')q('.text').remove()
+                    if(mode==='hidden')q('.text').hidden=true
+                    if(mode==='mismatch')q('.redemption-form').lastElementChild.previousElementSibling.textContent='Eligible Card: '+'9'.repeat(30)
+                    if(mode==='wrong')q('.h5').textContent='Another eGift Card'
+                    if(mode==='campaign')history.replaceState({},'','/CA9999XX/bonuses/synthetic')
+                    if(mode==='fallback')a.remove()
+                    if(mode==='external')a.href='https://example.invalid/'
+                    if(mode==='drift')a.onmousedown=()=>a.href='/CA9999XX'
+                    if(mode==='stop')a.onmousedown=()=>window.__BS_REWARDS__.stop()
+                    if(mode==='write'){
+                      const set=Storage.prototype.setItem
+                      Storage.prototype.setItem=function(k,v){if(k===key+'history')throw Error('fixture');return set.call(this,k,v)}
+                      window.repair=()=>{Storage.prototype.setItem=set}
+                    }
+                    addEventListener('submit',e=>{e.preventDefault();submits++})
+                    addEventListener('click',e=>{
+                      const link=e.target.closest('a')
+                      if(!link)return
+                      e.preventDefault()
+                      const read=k=>JSON.parse(localStorage.getItem(key+k))
+                      nav.push([link.className,link.pathname,read('queue')[0].state,read('history')?.length,read('giftcards')?.length,read('active')])
+                      if(mode==='spa'){
+                        history.pushState({},'',link.href)
+                        q('main').innerHTML=entry
+                      } else window.__BS_REWARDS__.stop()
+                    })
+                  }""",[prefix,case,code,entry])
+              def run(path=new):
+                  p.add_script_tag(content=path.read_text())
+                  p.wait_for_function("document.querySelector('#bsplay')&&!document.querySelector('#bsplay').classList.contains('running')")
+              def state():
+                  assert not unexpected,unexpected
+                  return p.evaluate("""key=>{
+                      const get=n=>JSON.parse(localStorage.getItem(key+n))
+                      return [get('queue'),get('history')||[],get('giftcards')||[],get('active'),nav,submits]
+                  }""",prefix)
+              for case in 'normal stale fallback off last external drift stop write mismatch missing hidden ambiguous duplicate conflict blocked wrong campaign submitted spa'.split():
+                  print('Checking',case)
+                  setup(case)
+                  if case=='spa':
+                      p.add_script_tag(content=new.read_text())
+                      p.wait_for_function("document.querySelector('.wizard-serial-number')?.value==='1'.repeat(30)")
+                      p.evaluate('window.__BS_REWARDS__.stop()')
+                  else: run()
+                  rows,h,g,active,nav,sub=state()
+                  assert sub==0
+                  if case=='stale':
+                      assert not nav and not h and not g and rows[0]['state']=='queued'
+                      continue
+                  if case in 'mismatch missing hidden ambiguous duplicate conflict blocked wrong campaign submitted'.split():
+                      assert rows[0]['state']=='pending' and not nav and not h and active and len(g)==int(case=='conflict')
+                      continue
+                  if case=='write':
+                      assert len(g)==1 and not h and not nav and active and rows[0]['state']=='pending'
+                      p.reload()
+                      p.evaluate("""()=>{window.submits=0;window.nav=[];document.querySelector('a.btn-claim-another-code').onclick=e=>{
+                        e.preventDefault();const read=k=>JSON.parse(localStorage.getItem('bs_rewards:CA1226VANW:'+k))
+                        nav.push([e.target.className,e.target.pathname,read('queue')[0].state,read('history').length,read('giftcards').length,read('active')]);window.__BS_REWARDS__.stop()
+                      }}""");run()
+                      rows,h,g,active,nav,sub=state()
+                  assert len(h)==len(g)==1 and rows[0]['state']=='complete'
+                  assert h[0]['code']==g[0]['sourceRedemptionCode']==code and h[0]['giftKey']==g[0]['key']
+                  assert g[0]['gcNumber']==number and g[0]['gcPin']==pin
+                  if case!='spa': assert active is None and all(r['state']=='queued' for r in rows[1:])
+                  assert len(nav)==int(case in ['normal','fallback','write','spa'])
+                  if nav: assert nav[0][1:]==['/'+slug,'complete',1,1,None] and ('top-banner' in nav[0][0])==(case=='fallback')
+                  if case=='normal':
+                      before=state();p.add_script_tag(content=new.read_text());p.wait_for_function("!document.querySelector('#bsplay').classList.contains('running')");assert state()==before
+                      p.reload();run();assert p.evaluate("window.__BS_REWARDS__.history.current().length===1 && window.__BS_REWARDS__.queue.current().filter(x=>x.state==='queued').length===7")
+              assert not unexpected
+              print('Synthetic reconciliation checks passed')
+              import base64
+              confirms=[]
+              def dialogs(d):
+                  if d.type=='confirm' and d.message.startswith('Resume the exact pre-submit item'):
+                      confirms.append(True)
+                      if case!='decline': return d.accept()
+                  else: unexpected.append(d.type)
+                  d.dismiss()
+              q=b.new_page(service_workers='block')
+              q.set_default_timeout(7500)
+              q.on('dialog',dialogs)
+              q.on('pageerror',lambda e:unexpected.append(e.name))
+              q.route('**/*',route)
+              def step_setup(case,path):
+                  q.goto(base+'/bonuses/synthetic')
+                  q.evaluate("""([mode,key,code,entry])=>{
+                    history.replaceState({},'','/CA1226VANW')
+                    localStorage.clear()
+                    document.body.innerHTML=entry
+                    const form=document.querySelector('form'),step=form.firstElementChild,serial=step.firstElementChild
+                    serial.type='text';serial.value=code;serial.disabled=true
+                    form.insertAdjacentHTML('afterbegin','<div class="step"><input type=button value="Next" disabled></div>')
+                    step.insertAdjacentHTML('beforeend','<input type=button value="Next" id="merchant">')
+                    const n=step.lastElementChild
+                    window.stats={next:0,welcome:0,keys:0,writes:0,submits:0,terms:0}
+                    form.onsubmit=e=>{e.preventDefault();stats.submits++}
+                    serial.oninput=()=>{stats.writes++}
+                    serial.onkeydown=()=>{stats.keys++}
+                    n.onclick=()=>{stats.next++;if(mode==='resume'||mode==='active')window.__BS_REWARDS__.stop()}
+                    const put=(n,v)=>localStorage.setItem(key+n,JSON.stringify(v))
+                    const row={id:'one',state:'processing',code}
+                    if(mode==='editable')serial.disabled=false
+                    if(mode==='disabled')n.disabled=true
+                    if(mode==='mismatch')serial.value='9'.repeat(30)
+                    if(mode==='ambiguous')form.firstElementChild.classList.add('step_active')
+                    if(mode==='duplicate')step.append(n.cloneNode())
+                    if(mode==='submit')n.type='submit'
+                    if(mode==='race')n.onmousedown=()=>put('active',{id:'one',phase:'submitted',ts:42,code})
+                    if(mode==='drift')n.onmousedown=()=>n.type='submit'
+                    if(mode==='route')history.replaceState({},'','/CA9999X')
+                    if(mode==='exhausted')row.v154Retry=1
+                    if(mode==='pending'){row.submitted=42;row.state='pending'}
+                    if(mode==='locked')put('lock',{tab:'other',ts:Date.now()})
+                    if(mode==='gift')put('giftcards',[{sourceRedemptionCode:code}])
+                    if(mode==='terms') {
+                      step.insertAdjacentHTML('beforeend','<input type="checkbox" id="workflow_data_terms_of_service"><input type="submit" name="commit">')
+                      step.querySelector('[type=checkbox]').onchange=()=>stats.terms++
+                    }
+                    if(mode==='captcha')step.insertAdjacentHTML('afterend','<iframe title="recaptcha challenge"></iframe>')
+                    if(['empty','welcome','active','pause','race'].includes(mode)){serial.value='';serial.disabled=false;n.disabled=true}
+                    if(mode==='welcome'){
+                      step.classList.remove('step_active')
+                      form.firstElementChild.classList.add('step_active')
+                      const start=form.firstElementChild.firstElementChild
+                      start.value='Get My Bonus';start.disabled=false;start.onclick=()=>stats.welcome++
+                    }
+                    if(mode==='active'||mode==='pause'||mode==='race'){
+                      serial.oninput=()=>{
+                        stats.writes++;serial.disabled=true
+                        step.insertAdjacentHTML('afterend','<iframe title="recaptcha challenge"></iframe>')
+                      }
+                      row.state='queued'
+                    }else put('active',{id:row.id,phase:mode==='pending'?'submitted':'processing',code,ts:42})
+                    put('queue',[row]);put('auto',1)
+                  }""",[case,prefix,code,entry])
+                  q.add_script_tag(content=path.read_text())
+              def idle():
+                  q.wait_for_function("!document.querySelector('#bsplay').classList.contains('running')")
+              for case in 'manual resume editable empty welcome disabled mismatch ambiguous duplicate submit drift route exhausted pending locked gift terms captcha decline active pause race'.split():
+                  print('Step case',case)
+                  confirms.clear()
+                  step_setup(case,new)
+                  q.click("#bsfab")
+                  if case in ('active','pause','race'):
+                      q.wait_for_function("stats.writes===1 && document.querySelector('#bsstatus').textContent==='Waiting for manual verification'")
+                      assert q.is_disabled('#bsstep')
+                      if case=='pause':q.click('#bsplay')
+                      q.evaluate("document.querySelector('iframe').remove();document.querySelector('#merchant').disabled=false")
+                      idle()
+                  else:
+                      idle()
+                      if case=='manual':
+                          q.evaluate("document.querySelector('#bsstep').click()")
+                          assert not confirms and q.evaluate('stats.next===0')
+                      q.click('#bsplay' if case=='resume' else '#bsstep')
+                      idle()
+                      if case=='manual':
+                          q.wait_for_timeout(950)
+                          q.click('#bsstep');idle()
+                          assert len(confirms)==1 and q.evaluate('window.__BS_REWARDS__.queue.current()[0].v154Retry===1')
+                  s=q.evaluate('stats')
+                  assert s['next']==int(case in ['manual','editable','resume','active']), (case,s,q.inner_text('#bsstatus')[:55])
+                  assert s['welcome']==int(case=='welcome') and not s['terms'] and not s['submits']
+                  assert s['writes']==int(case in ['active','pause','race','empty']) and not s['keys'],s
+                  assert q.evaluate("localStorage.getItem('bs_rewards:CA1226VANW:auto')==='1'")
+                  assert not unexpected,unexpected
+              print('Step checks passed')
               b.close()
-          
           PY
           python3 -m py_compile /tmp/check.py
       - name: Run isolated Chromium regression or verify delivery
