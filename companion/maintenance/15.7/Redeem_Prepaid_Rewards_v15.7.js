@@ -1823,7 +1823,7 @@
       DOM.controls(step).filter(c=>successVisible(c)&&upper(c.value||c.textContent)===label).length===1&&
       upper(el.value||el.textContent)===label;
   }
-  const stepSent=new WeakSet();
+  const stepSent=new WeakMap();
   function stepStatus(sent) {
     UI.status(sent?'Next Step completed — awaiting merchant response':'Step changed or unavailable — queue preserved','pending');
   }
@@ -2305,13 +2305,19 @@
               return false;
             }
             const pre = DOM.signature();
-            const safeNext=()=>stepButton(next,'NEXT')&&!!codeInput&&codeInput.value===cur&&
+            const snapshot=recoverySnapshot(currentSlug);
+            const active=snapshot.active;
+            const eligible=snapshot.rows?.filter(r=>r.code===cur&&r.state!=='duplicate');
+            if (snapshot.blocked||active?.phase!=='processing'||active.id!==item.id||active.code!==cur||
+                eligible?.length!==1||eligible[0].id!==item.id||eligible[0].state!=='processing'||eligible[0].submitted!=null||
+                JSON.parse(snapshot.raw.giftcards||'[]').some(g=>g.sourceRedemptionCode===cur)||await HIST.has(currentSlug,cur)) {
+              UI.status('Transaction identity changed or linked evidence exists — queue preserved','pending');return false;
+            }
+            const safeNext=()=>unchangedRecovery(currentSlug,snapshot)&&stepButton(next,'NEXT')&&!!codeInput&&codeInput.value===cur&&
               (!codeInput.disabled||(!!binding?.bound&&retainedEntry(item)?.next===next));
             if (!safeNext()) { UI.status(entryReason()||'Next is not a unique eligible pre-submit control','pending');return false; }
             if (!DOM.click(next,()=>safeNext()&&effectIdentity(true)&&(!binding||DOM.next()===next)&&(!binding?.retained||retainedReady(binding)))) {
-              if (binding?.retained) return refuseIdentity();
-              await sleep(CFG.pollMs);
-              continue;
+              return refuseIdentity();
             }
             if (binding?.retained) { binding.retained=false; binding.reviewedNextSent=true; }
             UI.status(`Clicked Next …${cur.slice(-4)}`, 'pending');
@@ -2565,9 +2571,9 @@
                 UI.status('Linked evidence or entry changed — queue preserved','pending');return;
               }
               if (welcome) {
-                const safe=()=>welcomeValid()&&unchangedRecovery(currentSlug,state)&&stepButton(welcome,'GET MY BONUS')&&!stepSent.has(welcome);
+                const safe=()=>welcomeValid()&&unchangedRecovery(currentSlug,state)&&stepButton(welcome,'GET MY BONUS')&&stepSent.get(welcome)!==intended.id;
                 const sent=safe()&&DOM.click(welcome,safe);
-                if (sent) stepSent.add(welcome);
+                if (sent) stepSent.set(welcome,intended.id);
                 stepStatus(sent);return;
               }
             }
@@ -2631,9 +2637,8 @@
                   APPCTL.running&&recoveryIdentity(b)&&!DOM.terms()&&!DOM.email()&&!DOM.submit();
                 if (!b||!valid()) { stepStatus(false);return; }
                 if (b.retained) {
-                  const ok=()=>valid()&&retainedReady(b)&&!stepSent.has(b.next);
+                  const ok=()=>valid()&&retainedReady(b);
                   const sent=ok()&&DOM.click(b.next,ok);
-                  if (sent) stepSent.add(b.next);
                   stepStatus(sent);
                 } else {
                   const empty=()=>valid()&&editable(b.serial)&&!b.serial.matches(':disabled')&&b.serial.type==='text'&&!b.serial.value;
