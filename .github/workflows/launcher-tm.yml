@@ -1,0 +1,126 @@
+name: Launcher metadata acceptance
+on:
+  push:
+    branches: [qa/launcher-tm-v1.0.0]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify source and prepare synthetic checks
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code 946ad3bf8b2ef44e507d0db70575bb72d9753fe0 HEAD -- . ':!.github/workflows/launcher-tm.yml' ':!delivery.txt'
+          cat > /tmp/launcher.py <<'PY'
+          from pathlib import Path
+          import hashlib, subprocess, re, json
+          root=Path('companion/launcher')
+          src=(root/'bootstrap.txt').read_bytes()
+          assert len(src)==520 and hashlib.sha1(b'blob 520\0'+src).hexdigest()=='a8f42735d6926b5e289aaa0b4cf100faa4c97bfa'
+          header=b"""// ==UserScript==
+          // @name         Rewards Companion Launcher
+          // @namespace    https://github.com/dotsthewarlock/rewards/companion/launcher
+          // @version      1.0.0
+          // @description  Testing only. Manually open the hosted Rewards Companion chooser. Do not run alongside another rewards tool.
+          // @match        https://getmybonus.ca/*
+          // @match        https://cardreward.ca/*
+          // @match        https://prepaidrewards.ca/*
+          // @match        https://bonusrewards.ca/*
+          // @match        https://cardbonuses.com/*
+          // @noframes
+          // @run-at       context-menu
+          // @grant        none
+          // @updateURL    none
+          // @downloadURL  none
+          // ==/UserScript==
+          """
+          out=Path('launcher.user.js')
+          out.write_bytes(header+src)
+          data=out.read_bytes()
+          head, body=data.split(b'// ==/UserScript==\n')
+          assert body==src and head.startswith(b'// ==UserScript==\n')
+          assert all(line.startswith(b'// @') for line in head.splitlines()[1:])
+          meta=dict(re.findall(r'^// @(\w[\w-]*)[ ]+(.*)$',head.decode(),re.M))
+          assert (meta['name'],meta['version'],meta['grant'],meta['run-at'])==('Rewards Companion Launcher','1.0.0','none','context-menu')
+          assert b'// @noframes\n' in head
+          sites=re.findall(r'^// @match +https://([a-z.]+)/\*$',head.decode(),re.M)
+          assert len(sites)==5 and set(sites)==set('getmybonus.ca cardreward.ca prepaidrewards.ca bonusrewards.ca cardbonuses.com'.split())
+          subprocess.run(['node','--check',str(out)],check=True)
+          print('SHA256',hashlib.sha256(data).hexdigest(),len(data),flush=True)
+          subprocess.run(['git','hash-object',str(out)],check=True)
+          if Path('delivery.txt').exists():
+              import urllib.request
+              rev=Path('delivery.txt').read_text().strip()
+              assert re.fullmatch('[0-9a-f]{40}',rev)
+              url=f'https://raw.githubusercontent.com/dotsthewarlock/rewards/{rev}/companion/userscript/Rewards-Companion-Launcher-v1.0.0.user.js'
+              with urllib.request.urlopen(url,timeout=20) as response:
+                  assert response.status==200 and response.url==url and response.read(len(data)+1)==data
+                  print('Exact HTTPS delivery',url,response.headers['Content-Type'])
+              quit()
+          from playwright.sync_api import sync_playwright,expect
+          base='https://dotsthewarlock.github.io/rewards/companion/launcher/'
+          with sync_playwright() as pw:
+              browser=pw.chromium.launch()
+              print('Chromium',browser.version,pw.chromium.executable_path)
+              p=browser.new_page(service_workers='block')
+              p.set_default_timeout(4000)
+              calls=[]; alerts=[]; bad=[]
+              def handle(route):
+                  url=route.request.url
+                  if url in ['https://'+s+'/' for s in sites]:
+                      return route.fulfill(content_type='text/html',body='<title>Fixture</title>')
+                  calls.append(url)
+                  if url==base+'loader.js' and fail:
+                      return route.fulfill(status=503,headers={'Access-Control-Allow-Origin':'*'},body='down')
+                  if url in (base+'loader.js',base+'channels.json'):
+                      return route.fulfill(headers={'Access-Control-Allow-Origin':'*'},body=(root/url.split('/')[-1]).read_bytes())
+                  if url==base+json.loads((root/'channels.json').read_bytes())['stable']['path'].split('launcher/')[1]:
+                      return route.fulfill(headers={'Access-Control-Allow-Origin':'*'},body='window.tampered=true')
+                  bad.append(url);route.abort()
+              p.route('**/*',handle)
+              p.on('dialog',lambda d:(alerts.append(d.message),d.dismiss()))
+              def activate(): p.add_script_tag(content=data.decode())
+              for site in sites:
+                  calls.clear()
+                  p.goto('https://'+site+'/')
+                  assert not calls
+                  fail=True
+                  activate()
+                  p.wait_for_function("!window[Symbol.for('rewards.companion.launcher')]")
+                  assert 'HTTP 503' in alerts.pop()
+                  fail=False
+                  activate();activate()
+                  regular=p.get_by_text('Open Regular',exact=False)
+                  expect(regular).to_be_enabled()
+                  expect(p.get_by_text('Open Preview',exact=False)).to_be_enabled()
+                  assert calls==[base+'loader.js',base+'loader.js',base+'channels.json'],calls
+                  regular.click()
+                  expect(p.get_by_text('Nothing opened.',exact=False)).to_be_visible()
+                  assert not p.evaluate('!!window.tampered')
+                  p.get_by_text('Cancel',exact=True).click()
+                  p.wait_for_function("!window[Symbol.for('rewards.companion.launcher')]")
+                  p.evaluate("document.body.id='bsp'")
+                  activate()
+                  p.wait_for_function("!window[Symbol.for('rewards.companion.launcher')]")
+                  assert calls[-1]==base+'loader.js' and not bad and not alerts
+                  print(site,'manual injection, retry, duplicate, integrity, cancel and busy checks passed')
+              browser.close()
+          PY
+      - name: Check exact generated package and synthetic launcher
+        run: |
+          set -eu
+          if [ ! -f delivery.txt ]; then
+            python3 -m venv /tmp/launcher-qa
+            source /tmp/launcher-qa/bin/activate
+            pip install -q --only-binary=:all: playwright==1.65.3 greenlet==3.5.6
+            pip check
+            timeout 90s python -m playwright install --only-shell chromium || timeout 120s python -m playwright install chromium
+          fi
+          python3 -u /tmp/launcher.py
