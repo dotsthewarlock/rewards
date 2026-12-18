@@ -1,0 +1,214 @@
+name: Permanent Rewards TS v15.8
+on:
+  push:
+    branches: [qa/companion-ts-158]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify isolated scope and source
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code ebdae2dc18d3b8352026af79c2440256233ada15 HEAD -- . ':!.github/workflows/ts-158.yml' ':!companion/userscript/permanent/**' ':!delivery.txt'
+          cat > /tmp/check.py <<'PY'
+          from pathlib import Path
+          import hashlib,base64,json,subprocess,sys,re,urllib.request
+          from playwright.sync_api import sync_playwright
+          root=Path('companion/userscript/permanent')
+          ts=root/'Rewards-Companion-Launcher.user.js'
+          new=root/'15.8.js'
+          prev=Path('companion/maintenance/15.7/Redeem_Prepaid_Rewards_v15.7.js')
+          def sha(data): return hashlib.sha256(data).hexdigest()
+          assert sha(prev.read_bytes())=='5e0c39c3fbe0f2c544313bf01650cd9313e6d43193941cef1a39198f1824131a'
+          for path in (new,ts):
+              print('Identity',path,sha(path.read_bytes()))
+              subprocess.run(['git','hash-object',str(path)],check=True)
+              subprocess.run(['node','--check',str(path)],check=True)
+          loader=ts.read_text()
+          assert '@name         Rewards Companion Launcher\n' in loader and '@namespace    https://github.com/dotsthewarlock/rewards/companion/launcher\n' in loader
+          assert '@run-at       document-idle' in loader and '@version      1.1.0' in loader
+          assert '@grant        GM_xmlhttpRequest' in loader and loader.count('// @grant')==1
+          repo='dotsthewarlock/rewards'
+          approval='https://api.github.com/repos/'+repo+'/contents/'+str(root)+'/channel.json?ref='
+          raw='https://raw.githubusercontent.com/'+repo+'/'
+          def get(url):
+              with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'Rewards-TS-check'}),timeout=20) as r:
+                  assert r.status==200 and r.url==url
+                  return r.read()
+          if Path('delivery.txt').exists():
+              ref,rev=Path('delivery.txt').read_text().split()
+              assert ref in ('ts-v15-approved','ts-v15-stage-158') and re.fullmatch('[a-f0-9]{40}',rev)
+              record=json.loads(get(approval+ref))
+              assert record['path']==str(root)+'/channel.json' and record['type']=='file'
+              m=json.loads(base64.b64decode(record['content']))
+              assert m=={'api':1,'revision':rev,'sha256':sha(new.read_bytes()),'version':'15.8','previous':None}
+              assert get(raw+rev+'/'+str(new))==new.read_bytes()
+              assert get(raw+rev+'/'+str(ts))==ts.read_bytes()
+              assert sha(get(raw+'f0a33a04216831e3cfa24acedd10e17ee27840d7/companion/userscript/Rewards-Companion-Launcher-v1.0.0.user.js'))==sha(subprocess.check_output(['git','show','f0a33a04216831e3cfa24acedd10e17ee27840d7:companion/userscript/Rewards-Companion-Launcher-v1.0.0.user.js']))
+              assert get(raw+'ebdae2dc18d3b8352026af79c2440256233ada15/companion/maintenance/15.7/Rewards-v15.7.bookmarklet.txt')==Path('companion/maintenance/15.7/Rewards-v15.7.bookmarklet.txt').read_bytes()
+              print('Verified exact anonymous approval, runtime, installer and both rollback artifacts',ref)
+              sys.exit()
+          slug='CA1226VANW'
+          prefix='bs_rewards:'+slug+':'
+          base='https://getmybonus.ca/'+slug
+          code='8'*30
+          number='0'*16
+          pin='0'*4
+          entry='<div class="bcr-redemption"><form id="new_workflow_data"><div class="step step_active"><input class="wizard-serial-number"></div></form></div>'
+          html=f"""<body data-slug="{slug}"><header class="va-header"><a href="/{slug}" class="top-banner mobile-hide">Return</a><a hidden href="/{slug}" class="top-banner mobile-show">Return</a></header>
+          <main class="value-add wizard"><div class="redemption-form"><div class="confirmation-block"><h3>Enjoy your $15 bonus!</h3><div class="h5">Walmart eGift Card</div>
+          <div class="codes-container"><div><div class="text-nowrap">Bonus Code
+          :</div><div class="text">{number}</div></div><div><div class="text-nowrap">PIN
+          :</div><div class="text">{pin}</div></div></div></div>
+          <a class="btn-claim-another-code" href="/{slug}">Claim another bonus</a>
+          <div>Eligible Card: {code}</div><div>Bonus Serial Number: 0000</div></div></main></body>"""
+          
+          page="""<body data-slug="CA1226VANW"><div class="bcr-redemption"><form method="post" action="/CA1226VANW/claim" id="new_workflow_data"><div class="step step_active"><input class="wizard-serial-number" name="serial" type="text"><input type="button" value="Next" disabled></div></form></div>
+          <script>
+          const form=document.forms[0],st=form.firstElementChild,serial=st.firstElementChild,n=st.lastElementChild
+          serial.oninput=()=>{n.disabled=false}
+          n.onclick=()=>{
+          serial.disabled=true;n.remove()
+          st.insertAdjacentHTML('beforeend','<input type=email id=workflow_data_email><input type=email id=workflow_data_email_confirmation><label><input type=checkbox id=workflow_data_terms_of_service>I have read and agree to all <a href="/CA1226VANW/terms">terms, privacy and usage policies</a> posted on this site</label><input type=submit name=commit value="Show &amp; Email Code">')
+          if(window.mode==='altered')st.querySelector('label').append(' + unrelated consent')
+          if(window.mode==='hidden')serial.hidden=true
+          if(window.mode==='drift')st.lastElementChild.onmousedown=()=>serial.value='9'.repeat(30)
+          }
+          form.onsubmit=e=>{
+          e.preventDefault()
+          if (!st.querySelector('input[type=checkbox]').checked||st.querySelector('input[type=email]').value!=='qa@example.invalid') throw Error('invalid confirmation')
+          const count=Number(localStorage.getItem('count')||0)+1
+          localStorage.setItem('count',count)
+          if(serial.value!==String(count).repeat(30))throw Error('replay')
+          location.href='/CA1226VANW/bonuses/'+count
+          }
+          </script></body>"""
+          def init(mode,version='15.8'):
+              data=new.read_text().replace("SCRIPT_VERSION = '15.8'","SCRIPT_VERSION = '"+version+"'")
+              rev='a'*40
+              m={'api':1,'revision':rev,'version':version,'previous':None,'sha256':sha(data.encode())}
+              if mode=='tamper':data+=';window.bad=true'
+              if mode=='api':m['api']=2
+              if mode=='path':m['version']='../bad'
+              if mode=='rollback':m['previous']='15.9'
+              envelope={'type':'file','path':str(root)+'/channel.json','encoding':'base64','content':base64.b64encode(json.dumps(m).encode()).decode()}
+              blob=base64.b64encode(data.encode()).decode()
+              return """(()=>{
+                const [mode,approval,url,envelope,blob,source,key]=%s;
+                window.mode=mode
+                window.calls=0
+                window.GM_xmlhttpRequest=opts=>{
+                  calls++
+                  if(!opts.anonymous||opts.redirect!=='error'||![approval,url].includes(opts.url))throw Error('unexpected request')
+                  const response=opts.url===approval?new TextEncoder().encode(JSON.stringify(envelope)).buffer:Uint8Array.from(atob(blob),x=>x.charCodeAt(0)).buffer
+                  queueMicrotask(()=>opts.onload({status:200,finalUrl:mode==='redirect'?'https://invalid.invalid':opts.url,response}))
+                }
+                if(!localStorage.getItem(key+'queue')){
+                  localStorage.setItem(key+'queue',JSON.stringify(Array.from({length:8},(_,i)=>({id:'q'+i,state:'queued',code:String(i+1).repeat(30)}))))
+                  localStorage.setItem(key+'auto',mode==='off'||mode==='rollback'?'0':'1')
+                  localStorage.setItem(key+'email','qa@example.invalid')
+                }
+                addEventListener('DOMContentLoaded',()=>{
+                  if(mode==='late'){const x=document.querySelector('.bcr-redemption');x.remove();setTimeout(()=>document.body.append(x),150)}
+                  if(mode==='competing'){let d=document.createElement('div');d.id='rewards-companion-dev';document.body.append(d)}
+                  ;(0,eval)(source);(0,eval)(source)
+                })
+              })()"""%json.dumps([mode,approval+'ts-v15-approved',raw+rev+'/'+str(root)+'/'+version+'.js',envelope,blob,loader,prefix])
+          with sync_playwright() as pw:
+              b=pw.chromium.launch()
+              print(b.version,pw.chromium.executable_path)
+              errors=[]
+              def route(r):
+                  url=r.request.url
+                  if r.request.method!='GET':errors.append('live request');return r.abort()
+                  if url==base:return r.fulfill(content_type='text/html',body=page)
+                  if url.startswith(base+'/bonuses/'):
+                      i=url.split('/')[-1]
+                      return r.fulfill(content_type='text/html',body=html.replace(code,i*30).replace(number,i*16))
+                  errors.append('unexpected url');r.abort()
+              def start(mode,version='15.8'):
+                  print('Test',mode,version)
+                  p=b.new_page(service_workers='block')
+                  p.set_default_timeout(6000)
+                  p.route('**/*',route)
+                  p.on('pageerror',lambda e:errors.append(e.name))
+                  p.on('dialog',lambda d:(errors.append(d.type),d.dismiss()))
+                  p.add_init_script(script=init(mode,version))
+                  p.goto(base)
+                  return p
+              def screen(p,label):
+                  data=base64.b64encode(p.screenshot(type='jpeg',quality=68)).decode()
+                  for i in range(0,len(data),3000):print('SCREEN'+label,data[i:i+3000])
+              for mode in ('tamper','api','redirect','path','competing'):
+                  p=start(mode)
+                  if mode!='competing':p.wait_for_selector('#bs-launch[role=alert]')
+                  assert not p.locator('#bsp').count() and not p.evaluate('!!window.bad')
+                  p.close()
+              for mode,version in [('off','15.8'),('off','15.9'),('rollback','15.8'),('late','15.8')]:
+                  p=start(mode,version)
+                  p.wait_for_selector('#bsfab')
+                  assert p.evaluate('calls===2 && window.__BS_REWARDS__.version')==version
+                  assert p.locator('#bsfab').count()==1 and not p.locator('#bsp').is_visible()
+                  if mode=='late':
+                      p.click('#bsfab');p.click('#bsplay')
+                      p.reload();p.wait_for_selector('#bsfab')
+                  if mode=='off' and version=='15.8':
+                      for width in (360,960):
+                          p.set_viewport_size({'width':width,'height':700})
+                          p.click('#bsfab');assert p.locator('#bsp').is_visible()
+                          screen(p,str(width))
+                          p.keyboard.press('Escape');assert not p.locator('#bsp').is_visible()
+                      screen(p,'closed')
+                  p.wait_for_timeout(2150)
+                  assert not p.input_value('.wizard-serial-number') and not p.evaluate("localStorage.getItem('count')")
+                  p.close()
+              for mode in ('altered','hidden','drift'):
+                  p=start(mode)
+                  p.wait_for_selector('#workflow_data_email')
+                  p.wait_for_timeout(1650)
+                  assert not p.evaluate("localStorage.getItem('count')")
+                  if mode!='drift':assert not p.is_checked('#workflow_data_terms_of_service')
+                  p.close()
+              assert not errors,errors
+              p=start('lock')
+              p.wait_for_function("localStorage.getItem('bs_rewards:CA1226VANW:lock')!==null")
+              assert p.evaluate("""()=>{window.__BS_REWARDS__.stop();window.dispatchEvent(new PageTransitionEvent('pagehide'));return !localStorage.getItem('bs_rewards:CA1226VANW:lock')}""")
+              p.close()
+              p=start('batch')
+              p.wait_for_selector('#bsfab')
+              p.click('#bsfab');p.click('#bsfab')
+              try:
+                  p.wait_for_url(base+'/bonuses/8',timeout=65000)
+                  p.wait_for_function("window.__BS_REWARDS__?.history.current().length===8")
+              except:
+                  print('Batch stopped',p.url,p.locator('#bsstatus').text_content(),errors)
+                  raise
+              assert p.evaluate("""()=>{const app=window.__BS_REWARDS__,g=app.giftCards.current()
+                return localStorage.count==='8'&&app.queue.current().every(x=>x.state==='complete')&&g.length===8&&new Set(g.map(x=>x.sourceRedemptionCode)).size===8&&g.every(x=>x.gcNumber===x.sourceRedemptionCode.slice(0,16))}""")
+              p.reload();p.wait_for_selector('#bsfab')
+              assert p.evaluate("localStorage.count==='8' && window.__BS_REWARDS__.history.current().length===8")
+              assert not errors,errors
+              print('Eight distinct document transitions verified')
+              b.close()
+          
+          PY
+          python3 -m py_compile /tmp/check.py
+      - name: Run isolated Chromium regression or verify delivery
+        run: |
+          set -eu
+          python3 -m venv /tmp/qa
+          source /tmp/qa/bin/activate
+          pip install -q --only-binary=:all: playwright==1.65.3 greenlet==3.5.6
+          pip check
+          if [ ! -f delivery.txt ]; then
+            timeout 90s python -m playwright install --only-shell chromium || timeout 120s python -m playwright install chromium
+          fi
+          python -u /tmp/check.py
