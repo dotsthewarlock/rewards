@@ -1,7 +1,7 @@
 {
   "api": 1,
-  "version": "15.8.1",
-  "revision": "53aaab590f3efdb3338b95aead2df1dd26474bb6",
-  "sha256": "f63d84a0dc08bce54321e328c7b7500c3b5d59b0d32749ae68d3ede5b49fb8e6",
-  "previous": "15.8"
+  "version": "15.8.2",
+  "revision": "91bf098f160588e1b8e3fca6c32d59b9e0ca527d",
+  "sha256": "4b954e0caf376cbf2f2d5fb79c06df9f556f1e52f4d1676c795fc844debc3b1a",
+  "previous": "15.8.1"
 }
