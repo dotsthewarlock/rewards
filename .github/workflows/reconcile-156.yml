@@ -1,0 +1,171 @@
+name: Reconcile v15.6
+on:
+  push:
+    branches: [qa/companion-15-6-reconcile]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify isolated scope and source
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code 946ad3bf8b2ef44e507d0db70575bb72d9753fe0 HEAD -- . ':!.github/workflows/reconcile-156.yml' ':!companion/maintenance/15.6/Redeem_Prepaid_Rewards_v15.6.js' ':!delivery.txt'
+          cat > /tmp/check.py <<'PY'
+          from pathlib import Path
+          from playwright.sync_api import sync_playwright
+          import hashlib,json,subprocess
+          old=Path('companion/launcher/releases/15.5/Redeem_Prepaid_Rewards_v15.5.js')
+          new=Path('companion/maintenance/15.6/Redeem_Prepaid_Rewards_v15.6.js')
+          assert hashlib.sha256(old.read_bytes()).hexdigest()=='82f88832b0a8713b306cb824487bbf9a6eefb2a605cdf108fce0ae5714778722'
+          for path in (old,new):
+              print(path,hashlib.sha256(path.read_bytes()).hexdigest())
+              subprocess.run(['git','hash-object',str(path)],check=True)
+              subprocess.run(['node','--check',str(path)],check=True)
+          if Path('delivery.txt').exists():
+              import urllib.request,re
+              rev=Path('delivery.txt').read_text().strip()
+              assert re.fullmatch('[a-f0-9]{40}',rev)
+              for sha,path in [(rev,new),('946ad3bf8b2ef44e507d0db70575bb72d9753fe0',old)]:
+                  url=f'https://raw.githubusercontent.com/dotsthewarlock/rewards/{sha}/{path}'
+                  with urllib.request.urlopen(url,timeout=20) as r:
+                      assert r.url==url and r.status==200 and r.read()==path.read_bytes()
+                  print('Verified HTTPS',path)
+              quit()
+          slug='CA1226VANW'
+          prefix='bs_rewards:'+slug+':'
+          base='https://getmybonus.ca/'+slug
+          code='8'*30
+          number='0'*16
+          pin='0'*4
+          entry='<div class="bcr-redemption"><form id="new_workflow_data"><div class="step step_active"><input class="wizard-serial-number"></div></form></div>'
+          html=f"""<body data-slug="{slug}"><header class="va-header"><a href="/{slug}" class="top-banner mobile-hide">Return</a><a hidden href="/{slug}" class="top-banner mobile-show">Return</a></header>
+          <main class="value-add wizard"><div class="redemption-form"><div class="confirmation-block"><h3>Enjoy your $15 bonus!</h3><div class="h5">Walmart eGift Card</div>
+          <div class="codes-container"><div><div class="text-nowrap">Bonus Code
+          :</div><div class="text">{number}</div></div><div><div class="text-nowrap">PIN
+          :</div><div class="text">{pin}</div></div></div></div>
+          <a class="btn-claim-another-code" href="/{slug}">Claim another bonus</a>
+          <div>Eligible Card: {code}</div><div>Bonus Serial Number: 0000</div></div></main></body>"""
+          with sync_playwright() as pw:
+              b=pw.chromium.launch()
+              print(b.version,pw.chromium.executable_path)
+              p=b.new_page(service_workers='block')
+              p.set_default_timeout(3500)
+              unexpected=[]
+              p.on('dialog',lambda d:(unexpected.append(d.type),d.dismiss()))
+              p.on('pageerror',lambda e:unexpected.append(e.name))
+              def route(r):
+                  if r.request.url==base+'/bonuses/synthetic' and r.request.method=='GET':
+                      return r.fulfill(content_type='text/html',body=html)
+                  unexpected.append('network');r.abort()
+              p.route('**/*',route)
+              def setup(case):
+                  p.goto(base+'/bonuses/synthetic')
+                  p.evaluate("""([key,mode,code,entry])=>{
+                    localStorage.clear()
+                    window.nav=[];window.submits=0
+                    const put=(k,v)=>localStorage.setItem(key+k,JSON.stringify(v))
+                    const rows=Array.from({length:8},(_,i)=>({id:'id'+i,code:i?String(i).repeat(30):code,state:i?'queued':'pending'}))
+                    rows[0].submitted=42
+                    if(mode==='stale'){rows[0].state='queued';delete rows[0].submitted}
+                    if(mode==='last')rows.length=1
+                    if(mode==='ambiguous')rows[1].state='pending'
+                    if(mode==='duplicate')rows[1].code=code
+                    if(mode==='submitted')rows[1].submitted=9
+                    put('queue',rows);if(mode!=='stale')put('active',{id:'id0',code,ts:42,phase:'submitted'})
+                    put('auto',mode==='off'?0:1)
+                    const q=s=>document.querySelector(s),a=q('.btn-claim-another-code')
+                    if(mode==='blocked')put('lock',{tab:'foreign',ts:Date.now()})
+                    if(mode==='conflict')put('giftcards',[{sourceRedemptionCode:code,gcNumber:'x',gcPin:'y'}])
+                    if(mode==='missing')q('.text').remove()
+                    if(mode==='hidden')q('.text').hidden=true
+                    if(mode==='mismatch')q('.redemption-form').lastElementChild.previousElementSibling.textContent='Eligible Card: '+'9'.repeat(30)
+                    if(mode==='wrong')q('.h5').textContent='Another eGift Card'
+                    if(mode==='campaign')history.replaceState({},'','/CA9999XX/bonuses/synthetic')
+                    if(mode==='fallback')a.remove()
+                    if(mode==='external')a.href='https://example.invalid/'
+                    if(mode==='drift')a.onmousedown=()=>a.href='/CA9999XX'
+                    if(mode==='stop')a.onmousedown=()=>window.__BS_REWARDS__.stop()
+                    if(mode==='write'){
+                      const set=Storage.prototype.setItem
+                      Storage.prototype.setItem=function(k,v){if(k===key+'history')throw Error('fixture');return set.call(this,k,v)}
+                      window.repair=()=>Storage.prototype.setItem=set
+                    }
+                    addEventListener('submit',e=>{e.preventDefault();submits++})
+                    addEventListener('click',e=>{
+                      const link=e.target.closest('a')
+                      if(!link)return
+                      e.preventDefault()
+                      const read=k=>JSON.parse(localStorage.getItem(key+k))
+                      nav.push([link.className,link.pathname,read('queue')[0].state,read('history')?.length,read('giftcards')?.length,read('active')])
+                      if(mode==='spa'){
+                        history.pushState({},'',link.href)
+                        q('main').innerHTML=entry
+                      } else window.__BS_REWARDS__.stop()
+                    })
+                  }""",[prefix,case,code,entry])
+              def run(path=new):
+                  p.add_script_tag(content=path.read_text())
+                  p.wait_for_function("document.querySelector('#bsplay')&&!document.querySelector('#bsplay').classList.contains('running')")
+              def state():
+                  assert not unexpected,unexpected
+                  return p.evaluate("""key=>{
+                      const get=n=>JSON.parse(localStorage.getItem(key+n))
+                      return [get('queue'),get('history')||[],get('giftcards')||[],get('active'),nav,submits]
+                  }""",prefix)
+              setup('baseline');run(old)
+              assert 'Pending verification' in p.locator('#bsstatus').inner_text()
+              assert state()[0][0]['state']=='pending' and state()[1:3]==[[],[]] and not state()[4]
+              print('Reproduced v15.5 pending halt')
+              for case in 'normal stale fallback off last external drift stop write mismatch missing hidden ambiguous duplicate conflict blocked wrong campaign submitted spa'.split():
+                  print('Checking',case)
+                  setup(case)
+                  if case=='spa':
+                      p.add_script_tag(content=new.read_text())
+                      p.wait_for_function("document.querySelector('.wizard-serial-number')?.value==='1'.repeat(30)")
+                      p.evaluate('window.__BS_REWARDS__.stop()')
+                  else: run()
+                  rows,h,g,active,nav,sub=state()
+                  assert sub==0
+                  if case=='stale':
+                      assert not nav and not h and not g and rows[0]['state']=='queued'
+                      continue
+                  if case in 'mismatch missing hidden ambiguous duplicate conflict blocked wrong campaign submitted'.split():
+                      assert rows[0]['state']=='pending' and not nav and not h and active and len(g)==int(case=='conflict')
+                      continue
+                  if case=='write':
+                      assert len(g)==1 and not h and not nav and active and rows[0]['state']=='pending'
+                      p.evaluate('window.repair()');run()
+                      rows,h,g,active,nav,sub=state()
+                  assert len(h)==len(g)==1 and rows[0]['state']=='complete'
+                  assert h[0]['code']==g[0]['sourceRedemptionCode']==code and h[0]['giftKey']==g[0]['key']
+                  assert g[0]['gcNumber']==number and g[0]['gcPin']==pin
+                  if case!='spa': assert active is None and all(r['state']=='queued' for r in rows[1:])
+                  assert len(nav)==int(case in ['normal','fallback','write','spa'])
+                  if nav: assert nav[0][1:]==['/'+slug,'complete',1,1,None] and ('top-banner' in nav[0][0])==(case=='fallback')
+                  if case=='normal':
+                      before=state();run();assert state()==before
+                      p.reload();run();assert p.evaluate("window.__BS_REWARDS__.history.current().length===1 && window.__BS_REWARDS__.queue.current().filter(x=>x.state==='queued').length===7")
+              assert not unexpected
+              print('Synthetic reconciliation checks passed')
+              b.close()
+          PY
+          python3 -m py_compile /tmp/check.py
+      - name: Run isolated Chromium regression or verify delivery
+        run: |
+          set -eu
+          python3 -m venv /tmp/qa
+          source /tmp/qa/bin/activate
+          pip install -q --only-binary=:all: playwright==1.65.3 greenlet==3.5.6
+          pip check
+          if [ ! -f delivery.txt ]; then
+            timeout 90s python -m playwright install --only-shell chromium || timeout 120s python -m playwright install chromium
+          fi
+          python -u /tmp/check.py
