@@ -197,8 +197,8 @@
   function nextLink() {
     const root=PAGE.successRoot();
     if (!root) return null;
-    const primary=$('.btn-claim-another-code',root);
-    const choices=primary.length?primary:$('header.va-header a.top-banner').filter(successVisible);
+    const primary=$$('.btn-claim-another-code',root);
+    const choices=primary.length?primary:$$('header.va-header a.top-banner').filter(successVisible);
     if (choices.length!==1) return null;
     const a=choices[0];
     if (!(a instanceof HTMLAnchorElement)||!successVisible(a)||!enabled(a)||
@@ -2059,8 +2059,8 @@
         document.visibilityState==='visible'&&window.top===window&&location.protocol==='https:'&&
         ['getmybonus.ca','cardreward.ca','prepaidrewards.ca','bonusrewards.ca','cardbonuses.com'].includes(location.host)&&
         location.pathname.split('/')[1]===currentSlug&&PAGE.slug()===currentSlug&&DOM.done()&&
-        $('main.value-add.wizard, #main').filter(e=>e.querySelector('.confirmation-block')&&successVisible(e)).length===1;
-      if (!allowed()||(pending&&!match)||(!pending&&item)) {
+        $$('.confirmation-block').filter(successVisible).length===1;
+      if (!allowed()||!pending||!match) {
         UI.status('Unresolved result or campaign — queue preserved','pending');
         return {ok:false};
       }
@@ -2506,7 +2506,7 @@
             }
             // A reload cannot grant a second retry. Preserve the consumed budget
             // and exclude the exact interrupted pre-submit item on explicit resume.
-            if (intended?.v154Retry===1) {
+            if (!reconcile&&intended?.v154Retry===1) {
               if (!explicit||!binding||!flagItem(intended,'exhausted',()=>recoveryIdentity(binding))) return;
               binding=recoveryEntry(QUEUE.next(currentSlug));
               if (!binding) return;
@@ -2542,6 +2542,7 @@
               }
               if (!(await APPCTL.redeem(item,currentBinding))) break;
               await sleep(jitter());
+              if (!SETTINGS.auto(currentSlug)||!readyEntryPage()||location.pathname!=='/'+currentSlug) break;
               if (recovering||recoverySnapshot(currentSlug).flags?.length) {
                 currentBinding=recoveryEntry(QUEUE.next(currentSlug));
                 if (!currentBinding) break;
