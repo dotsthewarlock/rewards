@@ -1,7 +1,7 @@
 name: Companion synthetic browser verification
 on:
   push:
-    branches: [companion-dev, companion-functional-dev]
+    branches: [companion-v061-mv3]
     paths: ['companion/**', '.github/workflows/companion-browser.yml']
 permissions:
   contents: read
@@ -17,6 +17,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - run: git grep -nE 'origins\[|\.origins\b|0\.6\.0' -- companion/extension || true
       - run: npm test --prefix companion
       - uses: actions/setup-python@v5
         with:
@@ -33,6 +34,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: companion-development-${{ github.sha }}
-          path: companion/.build/development/
+          path: companion/.build/development/*-extension.zip
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30

@@ -64,7 +64,7 @@ function render(){
  const selection=['importDraft','browseSearch'].includes(field)?[focus.selectionStart,focus.selectionEnd]:null;
  const action=focus?.dataset?.action,value=focus?.dataset?.value;
  const r=state?.report,cp=campaignById(r?.campaign);
- $('context').innerHTML='<section class="surface"><strong>'+esc(cp?.name||'No recognized campaign')+'</strong><p>'+esc(r? r.status+' · '+r.stage : state?.ok===false?'Connection unavailable':'Open a supported merchant tab')+'</p></section>';
+ $('context').innerHTML='<section class="surface"><strong>'+esc(r?.status==='conflict'?'Campaign mismatch':cp?.name||'No recognized campaign')+'</strong><p>'+esc(r? (r.status==='recognized'?r.campaign+' · ':'')+r.status+' · '+r.stage : state?.ok===false?'Connection unavailable':'Open a supported merchant tab')+'</p></section>';
  $('navigation').innerHTML=['queue','rewards','campaigns','settings'].map(x=>button(x[0].toUpperCase()+x.slice(1),'navigate',{extra:'data-value="'+x+'" '+(screen===x?'aria-current="page"':'')})).join('');
  const body=screen==='queue'?workspaceQueueView({state,cp,draft,preview,page,editing,reviewed,removal}):
    screen==='rewards'?workspaceRewardsView({state,browseTab,browseSearch,rewardPage,historyPage,revealedReward}):

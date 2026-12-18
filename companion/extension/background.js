@@ -96,7 +96,7 @@ async function captureDiagnostics(target,reason='manual-capture'){
   return record(inspection.report,reason);
 }
 async function scopedOperation(target,type,fields,validate,write=false){
-  if(!target||!Number.isInteger(target.tabId)||!D.allowedOrigin(target.origin)||D.slug(target.campaign)!==target.campaign||typeof target.documentToken!=='string')return {ok:false,reason:'invalid-target'};
+  if(!target||!Number.isInteger(target.tabId)||!D.isRegisteredCampaign(target.origin,target.campaign)||typeof target.documentToken!=='string')return {ok:false,reason:'invalid-target'};
   const tab=await activeTab();
   if(tab?.id!==target.tabId||originOf(tab.url)!==target.origin)return {ok:false,reason:'context-changed'};
   const unavailable=()=>({ok:false,reason:write?'edit-outcome-unknown':'context-changed'});

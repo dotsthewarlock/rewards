@@ -14,7 +14,7 @@
   const norm=s=>typeof s==='string'?s.replace(/\s+/g,' ').trim():'';
   const fail=reason=>({ok:false,reason});
   function validReview(r){
-    return !!r&&D.allowedOrigin(r.origin)&&D.origins[r.origin]===r.campaign&&uuid(r.documentToken)&&uuid(r.attemptId)&&
+    return !!r&&D.isRegisteredCampaign(r.origin,r.campaign)&&uuid(r.documentToken)&&uuid(r.attemptId)&&
       bounded(r.queueId,128)&&L.barcode(r.code)&&bounded(r.product)&&bounded(r.reward)&&bounded(r.cardMerchant)&&money(r.valueRecent)&&
       typeof r.email==='string'&&L.normalizedEmail(r.email)===r.email&&r.terms===true;
   }
@@ -95,7 +95,7 @@
   // Explicit reconciliation of a visible, exact linked success. Recovery is
   // idempotent: gift -> history -> queue -> clear intent; never navigate.
   async function reconcileSuccess(storage,locks,target,attemptId,card,contextValid){
-    if(!target||!D.allowedOrigin(target.origin)||D.origins[target.origin]!==target.campaign||!uuid(target.documentToken)||!uuid(attemptId)||typeof contextValid!=='function')return fail('invalid-target');
+    if(!target||!D.isRegisteredCampaign(target.origin,target.campaign)||!uuid(target.documentToken)||!uuid(attemptId)||typeof contextValid!=='function')return fail('invalid-target');
     const t=Object.freeze({origin:target.origin,campaign:target.campaign,documentToken:target.documentToken,attemptId});
     const observed=Object.freeze({cardMerchant:card?.cardMerchant,valueRecent:card?.valueRecent,gcNumber:card?.gcNumber,gcPin:card?.gcPin,sourceRedemptionCode:card?.sourceRedemptionCode});
     return owned(locks,async()=>{

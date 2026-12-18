@@ -84,7 +84,7 @@ with sync_playwright() as p:
     with page.expect_download() as dl:
         host.get_by_role("button",name="Export diagnostics").click()
     packet=json.loads(Path(dl.value.path()).read_text())
-    assert packet["provenance"]["exporter"]=={"distribution":"bookmarklet","version":"0.6.0" if os.environ.get("GITHUB_SHA") else None,"commit":os.environ.get("GITHUB_SHA")}
+    assert packet["provenance"]["exporter"]=={"distribution":"bookmarklet","version":"0.6.1" if os.environ.get("GITHUB_SHA") else None,"commit":os.environ.get("GITHUB_SHA")}
     assert packet["provenance"]["snapshotTime"]=="current-observation" and packet["provenance"]["captureBuild"]=="current-exporter"
     assert packet["provenance"]["scope"]=="current-document" and packet["provenance"]["coverageComplete"] is False
     assert len(packet["records"])==1 and "events" not in packet
@@ -101,7 +101,7 @@ with sync_playwright() as p:
     host.get_by_role("button",name="Settings",exact=True).click()
     expect(host).to_contain_text("Background recording requires the extension")
     if os.environ.get("GITHUB_SHA"):
-        expect(host).to_contain_text("0.6.0 Preview")
+        expect(host).to_contain_text("0.6.1 Preview")
         host.get_by_text("Version details",exact=True).click()
         expect(host).to_contain_text(os.environ["GITHUB_SHA"])
         expect(host.get_by_role("link",name="Check for updates")).to_have_attribute("rel","noopener noreferrer")

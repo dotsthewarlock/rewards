@@ -138,3 +138,24 @@ test('two overlapping owners cannot both enter the same durable attempt',async()
  assert.deepEqual(a,{ok:true,status:'pending'});assert.equal(b.reason,'busy');assert.equal(calls,1);
  assert.equal(read(s,'active').attempt.attemptId,review.attemptId);assert.equal(read(s,'queue')[1].state,'queued');
 });
+
+test('same-origin upgrade preserves pending state, fences recovery and isolates writes',async()=>{
+ const s=store(),dec='CA1226VANW',dk=n=>L.key(dec,n);
+ for(const n of ['queue','email'])s.setItem(dk(n),s.getItem(key(n)));
+ assert.ok((await start(s)).ok);
+ const copy=()=>[...s.map].filter(([k])=>k.startsWith(key('')));
+ const before=copy(),rev={...review,campaign:dec,attemptId:crypto.randomUUID()};
+ const restored=store();restored.map.clear();
+ for(const [k,v] of s.map)restored.setItem(k,v);
+ assert.equal((await start(restored)).reason,'unresolved');
+ const dt={...target,campaign:dec};
+ const wrong=()=>T.reconcileSuccess(s,lock,dt,review.attemptId,card,()=>true);
+ assert.equal((await wrong()).ok,false);
+ assert.equal((await start(s,()=>true,()=>false,rev)).ok,false);
+ assert.equal((await start(s,()=>true,()=>true,rev)).ok,true);
+ assert.equal((await wrong()).ok,false);
+ assert.equal((await T.reconcileSuccess(s,lock,dt,rev.attemptId,card,()=>true)).ok,true);
+ assert.deepEqual(copy(),before);
+ assert.equal(T.pendingSelection(s,slug).attemptId,review.attemptId);
+ assert.equal(T.pendingSelection(s,dec),null);
+});

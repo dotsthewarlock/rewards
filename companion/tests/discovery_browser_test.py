@@ -29,6 +29,27 @@ with TemporaryDirectory() as profile, sync_playwright() as p:
         ext_id=worker.url.split("/")[2]
         # All HTTPS traffic in this context is synthetic; no live requests or credentials.
         ctx.route("https://**/*",lambda route:route.fulfill(status=200,content_type="text/html",body=fixture) if route.request.url.startswith("https://getmybonus.ca/CA1126VANW") else route.abort())
+        # Two simultaneous tabs, one origin. No merchant network or claim.
+        dec_url="https://getmybonus.ca/CA1226VANW/en"
+        ctx.route(dec_url,lambda route:route.fulfill(status=200,content_type="text/html",body=fixture.split("<script>")[0].replace("CA1126VANW","CA1226VANW")))
+        nov_tab,dec_tab=ctx.new_page(),ctx.new_page()
+        nov_tab.goto("https://getmybonus.ca/CA1126VANW/en")
+        dec_tab.goto(dec_url)
+        lookup="""async url=>{const t=(await chrome.tabs.query({})).find(t=>t.url===url);
+          for(let i=0;i<60;i++){const x=await inspectTab(t.id);if(x.report)return x;await new Promise(r=>setTimeout(r,100));}
+          throw Error('missing tab')}"""
+        old=worker.evaluate(lookup,nov_tab.url)
+        new=worker.evaluate(lookup,dec_url)
+        assert old["target"]["campaign"]=="CA1126VANW" and new["target"]["campaign"]=="CA1226VANW"
+        assert new["summary"]["queue"]["pending"]==0 and old["summary"]["queue"]["pending"]==1 and old["target"]["tabId"]!=new["target"]["tabId"]
+        dec_tab.evaluate("document.body.dataset.slug='CA1126VANW'")
+        assert worker.evaluate(lookup,dec_url)["target"] is None
+        dec_tab.evaluate("document.body.dataset.slug='CA1226VANW'")
+        assert worker.evaluate(lookup,dec_url)["target"]["documentToken"]!=new["target"]["documentToken"]
+        assert nov_tab.evaluate("JSON.stringify(Object.entries(localStorage).sort())===window.before")
+        dec_tab.close()
+        nov_tab.close()
+        print("Concurrent Walmart tabs and stale context fencing PASS",flush=True)
         page=ctx.new_page()
         worker.evaluate("chrome.storage.local.set({diagnosticsEnabled:true})")
         page.goto("https://getmybonus.ca/CA1126VANW/en?token=QUERY_SECRET")
@@ -83,7 +104,7 @@ with TemporaryDirectory() as profile, sync_playwright() as p:
             connected=panel.evaluate("()=>chrome.runtime.sendMessage({type:'companion.workspace',op:'inspect'})")
             if os.environ.get("COMPANION_EXTENSION_DIR") and os.environ.get("GITHUB_SHA"):
                 panel.evaluate("document.querySelector('[data-value=settings]').click()")
-                expect(panel.locator("main")).to_contain_text("0.6.0 Preview")
+                expect(panel.locator("main")).to_contain_text("0.6.1 Preview")
                 panel.get_by_text("Version details",exact=True).evaluate("el=>el.click()")
                 expect(panel.locator("main")).to_contain_text(os.environ["GITHUB_SHA"])
                 expect(panel.get_by_role("link",name="Check for updates")).to_have_attribute("rel","noopener noreferrer")
@@ -164,7 +185,7 @@ with TemporaryDirectory() as profile, sync_playwright() as p:
             with panel.expect_download() as dl:
                 panel.get_by_role("button",name="Export diagnostics").click()
             packet=json.loads(Path(dl.value.path()).read_text())
-            assert packet["provenance"]["exporter"]=={"distribution":"mv3","version":"0.6.0" if os.environ.get("COMPANION_EXTENSION_DIR") and os.environ.get("GITHUB_SHA") else None,"commit":os.environ.get("GITHUB_SHA") if os.environ.get("COMPANION_EXTENSION_DIR") else None}
+            assert packet["provenance"]["exporter"]=={"distribution":"mv3","version":"0.6.1" if os.environ.get("COMPANION_EXTENSION_DIR") and os.environ.get("GITHUB_SHA") else None,"commit":os.environ.get("GITHUB_SHA") if os.environ.get("COMPANION_EXTENSION_DIR") else None}
             assert packet["provenance"]["snapshotTime"]=="first-observed" and packet["provenance"]["eventTime"]=="observation"
             assert packet["provenance"]["captureBuild"]=="unknown-or-mixed"
             assert packet["records"]==saved["records"] and packet["events"]==saved["events"]
