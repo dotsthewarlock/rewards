@@ -18,6 +18,7 @@ jobs:
           set -eu
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python3 companion/userscript/build.py
+          git hash-object Rewards-Redemption-v15.11.1.user.js
           node --check Rewards-Redemption-v15.11.1.user.js
           python3 -m py_compile companion/userscript/verify.py
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
