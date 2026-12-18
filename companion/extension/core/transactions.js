@@ -52,8 +52,8 @@
       try{
         if(contextValid(r)!==true)return fail('context-changed');
         const {raw,queue,history,gifts}=cache(storage,r.campaign);
-        if(L.held(raw.recovery,r.campaign,r.code))return fail('duplicate');
         if(occupied(raw.active)||occupied(raw.lock)||queue.some(row=>['pending','processing'].includes(row.state)))return fail('unresolved');
+        if(L.uncertain(queue,r.code)||L.held(raw.recovery,r.campaign,r.code))return fail('duplicate');
         const matches=queue.filter(row=>row.id===r.queueId);
         if(matches.length!==1||matches[0].code!==r.code||matches[0].state!=='queued'||raw.email!==r.email)return fail('review-changed');
         if(history.length>=999||gifts.length>=999)return fail('capacity');

@@ -63,7 +63,7 @@
       const queue=L.decodeRows(raw.queue);
       const row=queue.find(r=>r.state==='queued');
       if(raw.active!==null||raw.lock!==null||queue.some(r=>['pending','processing'].includes(r.state))||
-        !row||L.held(raw.recovery,target.campaign,row.code)||row.code!==initial.barcode||raw.email!==initial.address)return fail('review-conflict');
+        !row||L.uncertain(queue,row.code)||L.held(raw.recovery,target.campaign,row.code)||row.code!==initial.barcode||raw.email!==initial.address)return fail('review-conflict');
       const review=Object.freeze({origin:target.origin,campaign:target.campaign,documentToken:target.documentToken,
         attemptId:doc.defaultView.crypto.randomUUID(),queueId:row.id,code:row.code,...choice,
         email:initial.address,terms:true});
@@ -138,7 +138,7 @@
         const queue=L.decodeRows(raw.queue),row=queue.find(r=>r.state==='queued'),email=L.normalizedEmail(raw.email);
         if(raw.active!==null||raw.lock!==null||queue.some(r=>['pending','processing'].includes(r.state)))return fail('legacy-busy');
         const history=L.decodeRows(raw.history),gifts=L.decodeRows(raw.giftcards);
-        if(!row||L.held(raw.recovery,target.campaign,row.code)||!L.barcode(row.code)||typeof row.id!=='string'||!row.id||row.id.length>128||!email||email!==raw.email||
+        if(!row||L.uncertain(queue,row.code)||L.held(raw.recovery,target.campaign,row.code)||!L.barcode(row.code)||typeof row.id!=='string'||!row.id||row.id.length>128||!email||email!==raw.email||
            history.length>=999||gifts.length>=999||gifts.some(r=>r.sourceRedemptionCode===row.code)||
            queue.some(r=>r!==row&&(r.code===row.code&&r.state!=='duplicate'&&r.state!=='error'||r.id===row.id))||
            await L.historyMatcher(history)(row.code))return fail('queue-not-ready');

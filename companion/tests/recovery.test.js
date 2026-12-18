@@ -8,8 +8,8 @@ import '../extension/core/transactions.js';
 const L=globalThis.RewardsLegacy,slug='CA1226VANW',scope=crypto.randomUUID(),key=n=>L.key(slug,n);
 const code='0'.repeat(29)+'1',locks={request:(name,options,fn)=>{assert.equal(name,L.editLock);return fn({})}};
 function fixture(phase='processing'){
- const rows=Array.from({length:9},(_,i)=>({id:'row'+i,code:String(i+1).padStart(30,'0'),state:i?'queued':'processing',note:'',created:1,updated:2}));
- const data=new Map([[key('queue'),JSON.stringify(rows)],[key('active'),JSON.stringify({id:'row0',code,phase,ts:2})],
+ const rows=Array.from({length:9},(_,i)=>({id:'1234_abc'+i,code:String(i+1).padStart(30,'0'),state:i?'queued':'processing',note:'',created:1,updated:2}));
+ const data=new Map([[key('queue'),JSON.stringify(rows)],[key('active'),JSON.stringify({id:'1234_abc0',code,phase,ts:2})],
  [key('history'),'[]'],[key('giftcards'),'[]'],['bs_rewards:CA1126VANW:queue','nov']]);
  return {data,getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)};
 }
@@ -39,8 +39,8 @@ test('uncertain outcome isolated; clear requires exact confirmation and keeps ho
  assert.equal((await L.previewImport(s,slug,code)).duplicates,1);
  assert.equal((await L.editCache(s,locks,slug,'importQueue',code,()=>true,scope)).queued,0);
  assert.equal(s.getItem(key('queue')),'[]');
- const review={origin:'https://getmybonus.ca',campaign:slug,code,documentToken:scope,attemptId:crypto.randomUUID(),queueId:'row0',email:'test@example.invalid',terms:true,cardMerchant:'Walmart',product:'Vanilla',reward:'Walmart',valueRecent:'15.00'};
- s.setItem(key('queue'),JSON.stringify([{id:'row0',state:'queued',code}]));
+ const review={origin:'https://getmybonus.ca',campaign:slug,code,documentToken:scope,attemptId:crypto.randomUUID(),queueId:'1234_abc0',email:'test@example.invalid',terms:true,cardMerchant:'Walmart',product:'Vanilla',reward:'Walmart',valueRecent:'15.00'};
+ s.setItem(key('queue'),JSON.stringify([{id:'1234_abc0',state:'queued',code}]));
  const result=await globalThis.RewardsTransactions.startAttempt(s,locks,review,()=>true,()=>{throw Error('replay')});
  assert.equal(result.reason,'duplicate');
 });
@@ -57,4 +57,19 @@ test('failed journal write, interrupted queue change, competing owner, stale loc
  assert.equal(s.getItem(key('lock')),null);assert.equal(L.summary(s,slug).queue.queued,8);
  s.setItem(key('recovery'),'bad');assert.equal((await run(s,'clearRun')).ok,false);
  assert.equal(L.summary(s,slug).queue.queued,8);
+});
+
+test('terminal submission evidence, partial processing and duplicate ready copies stay held',async()=>{
+ for(const change of [r=>{delete r.created},r=>{r.id='invalid'},r=>{r.state='error';r.submitted=1},r=>{r.state='error';r.attempt={}}]){
+  const s=fixture(),rows=JSON.parse(s.getItem(key('queue')));change(rows[0]);
+  if(rows[0].state==='error'){
+   s.removeItem(key('active'));rows.push({...rows[1],code});
+
+  }
+  s.setItem(key('queue'),JSON.stringify(rows));
+  assert.ok((await run(s)).ok);
+  assert.ok(L.held(s.getItem(key('recovery')),slug,code));
+  assert.ok(!JSON.parse(s.getItem(key('queue'))).some(r=>r.code===code));
+  assert.equal((await L.previewImport(s,slug,code)).queued,0);
+ }
 });

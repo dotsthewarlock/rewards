@@ -122,6 +122,8 @@
          (h.active&&h.active.code!==h.code)||(!h.rows.length&&!h.active)))throw Error('invalid recovery');
     return data;
   }
+  const intentEvidence=r=>Object.hasOwn(r,'submitted')||Object.hasOwn(r,'attempt');
+  const uncertain=(queue,code)=>queue.some(r=>r.code===code&&intentEvidence(r));
   function held(raw,slug,code){return recovery(raw,slug).held.some(h=>h.code===code);}
   async function recoverRun(storage,slug,scope,op,value,current){
     const raw=readSnapshot(storage,slug,removalNames);
@@ -129,7 +131,8 @@
     const journal=recovery(raw.recovery,slug);
     const rows=decodeRows(raw.queue),active=JSON.parse(raw.active??'null');
     const lease=JSON.parse(raw.lock??'null'),now=Date.now();
-    // The caller owns the same Web Lock as v15. Only retire a recognized
+    // Companion owns the Web Lock. Older tools may use only a heartbeat.
+    // Close other runtimes before recovery. Only retire a recognized
     // expired heartbeat, never an unknown lock or a live owner.
     if(lease!==null&&(!lease||Object.keys(lease).sort().join()!=='tab,ts'||
        typeof lease.tab!=='string'||!lease.tab||!Number.isSafeInteger(lease.ts)||
@@ -144,7 +147,8 @@
     const ready=row&&row.state==='processing'&&row.id&&row.id===active.id&&
       active.phase==='processing'&&Object.keys(active).sort().join()==='code,id,phase,ts'&&
       Number.isSafeInteger(active.ts)&&active.ts>0&&active.ts<=now&&
-      row.note===''&&Object.keys(row).every(k=>freshFields.includes(k))&&
+      pristine({...row,state:'queued',updated:row.created})&&
+      Number.isSafeInteger(row.updated)&&row.updated>=row.created&&row.updated<=active.ts&&
       rows.every(r=>r===row||r.code!==row.code&&r.id!==row.id&&
         !['processing','pending'].includes(r.state)&&!r.submitted)&&
       history.every(h=>barcode(h.code)||knownHash(h.h))&&!await historyMatcher(history)(row.code)&&
@@ -153,8 +157,8 @@
     if(active&&!ready)blocked.add(active.code);
     const clear=op==='clearRun';
     for(const r of rows){
-      if(!clear&&['complete','error','duplicate'].includes(r.state))continue;
-      if((r!==row||!ready)&&(['pending','processing'].includes(r.state)||r.submitted||r.attempt||
+      if(!clear&&['complete','error','duplicate'].includes(r.state)&&!intentEvidence(r))continue;
+      if((r!==row||!ready)&&(['pending','processing'].includes(r.state)||intentEvidence(r)||
           r.state==='error'||r.state==='complete'||r.state==='queued'&&!!r.note))blocked.add(r.code);
     }
     const retained=[];
@@ -294,7 +298,7 @@
   async function planQueueImport(queue,history,text,blocked=[]){
     const candidates=parseBarcodes(text);
     const known=new Set(queue.filter(r=>r.state!=='error'&&barcode(r.code)).map(r=>r.code));
-    const denied=new Set(blocked.map(h=>h.code));
+    const denied=new Set([...blocked,...queue.filter(intentEvidence)].map(h=>h.code));
     const inHistory=historyMatcher(history);
     const additions=[];
     let queued=0,duplicates=0;
@@ -432,5 +436,5 @@
     if(op==='removeQueue')return input?.ok===true&&Object.keys(input).length===2&&count(input.removed)&&input.removed>0?{ok:true,removed:input.removed}:null;
     return input?.ok===true&&Object.keys(input).length===1?{ok:true}:null;
   }
-  globalThis.RewardsLegacy=Object.freeze({recovery,held,summary,validate,exportRows,validateExport,details,validateDetails,validSelection,revealReward,validateReveal,parseBarcodes,planQueueImport,previewImport,validatePreview,editLock,validEdit,editCache,validateEdit,key,barcode,validSlug,decodeRows,readSnapshot,unchanged,checkedWrite,historyHash,historyMatcher,historyMatches,normalizedEmail});
+  globalThis.RewardsLegacy=Object.freeze({recovery,held,uncertain,summary,validate,exportRows,validateExport,details,validateDetails,validSelection,revealReward,validateReveal,parseBarcodes,planQueueImport,previewImport,validatePreview,editLock,validEdit,editCache,validateEdit,key,barcode,validSlug,decodeRows,readSnapshot,unchanged,checkedWrite,historyHash,historyMatcher,historyMatches,normalizedEmail});
 })();

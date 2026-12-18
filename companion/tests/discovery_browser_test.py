@@ -448,6 +448,33 @@ with TemporaryDirectory() as profile, sync_playwright() as p:
             assert not confirm(state["target"],one)["ok"] and queue_snapshot(page)==before
             assert inspect_removal()["target"]["documentToken"]!=state["target"]["documentToken"]
             assert page.evaluate("window.clicks===0")
+            # Exercise the actual scoped worker/content path for recovery.
+            page.evaluate("""()=>{const p='bs_rewards:CA1126VANW:';
+              localStorage.clear();
+              const rows=Array.from({length:9},(_,i)=>({id:crypto.randomUUID(),code:String(i+1).padStart(30,'0'),
+                state:i?'queued':'processing',created:1,updated:2,note:''}));
+              localStorage.setItem(p+'queue',JSON.stringify(rows));
+              localStorage.setItem(p+'active',JSON.stringify({id:rows[0].id,code:rows[0].code,phase:'submitted',ts:3}));}""")
+            removal_panel.get_by_role("button",name="Refresh connection",exact=True).click()
+            expect(removal_panel.locator("main")).to_contain_text("8 ready · 1 processing")
+            expect(removal_panel.get_by_role("button",name="Next action",exact=True)).to_be_visible()
+            expect(removal_panel.get_by_role("button",name="Reset run",exact=True)).to_be_enabled()
+            removal_panel.get_by_role("button",name="Clear queue",exact=True).click()
+            expect(removal_panel.locator("main")).to_contain_text("9 entries")
+            removal_panel.get_by_role("button",name="Cancel",exact=True).click()
+            page.bring_to_front()
+            start=inspect_removal()
+            assert start["summary"]["queue"]["processing"]==1 and start["summary"]["queue"]["queued"]==8
+            assert command(start["target"],"resetRun",{"snapshot":start["details"]["queueSnapshot"]})=={"ok":True}
+            after_reset=inspect_removal()
+            assert after_reset["held"]==["0001"] and not after_reset["summary"]["unresolved"]
+            assert after_reset["summary"]["queue"]["queued"]==8
+            assert not command(start["target"],"clearRun",{"snapshot":start["details"]["queueSnapshot"],"confirmed":True})["ok"]
+            assert command(after_reset["target"],"clearRun",{"snapshot":after_reset["details"]["queueSnapshot"],"confirmed":True})["ok"]
+            assert not inspect_removal()["details"]["queue"] and inspect_removal()["held"]==["0001"]
+            assert page.evaluate("window.clicks===0")
+            page.evaluate("localStorage.clear()")
+            print("Packaged MV3 scoped recovery and clear PASS",flush=True)
             print("Packaged MV3 queue removal: trusted sender, exact single/bulk, cancellation, stale selection/document, linked retention, ownership, write/readback uncertainty, masked unresolved blocking PASS",flush=True)
         finally:
             removal_panel.close()
