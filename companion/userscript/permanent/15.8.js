@@ -2609,6 +2609,9 @@
       finally {
         if (acquired) LOCK.release(currentSlug);
         APPCTL.running=false; APPCTL.busy=false; UI.play(); UI.counts();
+        const status=$('#bsstatus');
+        if (status?.textContent==='Matching reward capture verified'&&!QUEUE.next(currentSlug)) badge('Queue complete');
+        else if (status) badge(status.textContent,status.className);
       }
     },
 
@@ -2792,7 +2795,7 @@
     });
     window.addEventListener('pagehide',()=>{
       ended=true;watcher.disconnect();clearTimeout(timer);APPCTL.stopRequested=true;
-      if (APPCTL.running&&ownsLegacy(currentSlug)) LOCK.release(currentSlug);
+      if (LOCK.timer!==null&&ownsLegacy(currentSlug)) LOCK.release(currentSlug);
     },{once:true});
     startup();
   }
