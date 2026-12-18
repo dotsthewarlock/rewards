@@ -165,7 +165,7 @@ jobs:
                     if(mode==='claimed')rows[1].submitted=55
                     if(mode==='incomplete')document.querySelectorAll('.codes-container .text')[1].remove()
                     if(mode==='flagged'){
-                      const r=rows[16];r.v154Flag={version:1,kind:'unknown',row:{id:r.id,code:r.code,state:'pending'},active:null}
+                      const r=rows[16];r.code='86'.repeat(15);r.v154Flag={version:1,kind:'unknown',row:{id:r.id,code:r.code,state:'pending'},active:null}
                     }
                     if(mode==='exhausted')rows.splice(2,7)
                     put('queue',rows)
