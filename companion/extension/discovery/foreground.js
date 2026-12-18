@@ -59,11 +59,11 @@
       if(!choice||typeof contextValid!=='function'||!contextValid())return fail('unsupported-review');
       const initial=readFinal(doc,target);
       if(!initial)return fail('form-not-ready');
-      const raw=L.readSnapshot(storage,target.campaign,['queue','active','lock','email']);
+      const raw=L.readSnapshot(storage,target.campaign,['queue','active','lock','email','recovery']);
       const queue=L.decodeRows(raw.queue);
       const row=queue.find(r=>r.state==='queued');
       if(raw.active!==null||raw.lock!==null||queue.some(r=>['pending','processing'].includes(r.state))||
-        !row||row.code!==initial.barcode||raw.email!==initial.address)return fail('review-conflict');
+        !row||L.held(raw.recovery,target.campaign,row.code)||row.code!==initial.barcode||raw.email!==initial.address)return fail('review-conflict');
       const review=Object.freeze({origin:target.origin,campaign:target.campaign,documentToken:target.documentToken,
         attemptId:doc.defaultView.crypto.randomUUID(),queueId:row.id,code:row.code,...choice,
         email:initial.address,terms:true});
@@ -78,7 +78,7 @@
       initial.submit.addEventListener('click',interrupt,options);
       doc.addEventListener('visibilitychange',interrupt,options);
       for(const event of ['pagehide','popstate','hashchange'])doc.defaultView.addEventListener(event,interrupt,options);
-      const current=()=>!cancelled&&contextValid()===true&&same(initial,readFinal(doc,target));
+      const current=()=>!cancelled&&storage.getItem(L.key(target.campaign,'recovery'))===raw.recovery&&contextValid()===true&&same(initial,readFinal(doc,target));
       async function authorize(){
         if(used||cancelled)return fail('review-expired');
         used=true;
@@ -122,23 +122,23 @@
        !(kind==='barcode'?['text','tel']:['text','email']).includes(el.type)))return null;
     return {root:id.root,form,step,url:doc.location.href,action:form.action,fields:fields.map(f=>({...f,name:f.el.name,type:f.el.type}))};
   }
-  async function prepareNext(doc,storage,locks,target,contextValid){
+  async function prepareNext(doc,storage,locks,target,contextValid,manual=false){
     if(!target||!R.singleChoice(target.campaign,target.origin)||typeof contextValid!=='function'||!contextValid())return fail('context-changed');
     if(!locks||typeof locks.request!=='function')return fail('lock-unavailable');
     let touched=false;
     try{
       const plan=assistanceFields(doc,target);
       if(!plan)return fail('fields-blocked');
-      if(!plan.fields.length)return fail('manual-stage');
+      if(!manual&&!plan.fields.length)return fail('manual-stage');
       const initialValues=plan.fields.map(f=>f.el.value);
       return await locks.request(L.editLock,{mode:'exclusive',ifAvailable:true},async lock=>{
         if(!lock)return fail('edit-busy');
         if(!contextValid())return fail('context-changed');
-        const raw=L.readSnapshot(storage,target.campaign,['queue','history','giftcards','active','lock','email']);
+        const raw=L.readSnapshot(storage,target.campaign,['queue','history','giftcards','active','lock','email','recovery']);
         const queue=L.decodeRows(raw.queue),row=queue.find(r=>r.state==='queued'),email=L.normalizedEmail(raw.email);
         if(raw.active!==null||raw.lock!==null||queue.some(r=>['pending','processing'].includes(r.state)))return fail('legacy-busy');
         const history=L.decodeRows(raw.history),gifts=L.decodeRows(raw.giftcards);
-        if(!row||!L.barcode(row.code)||typeof row.id!=='string'||!row.id||row.id.length>128||!email||email!==raw.email||
+        if(!row||L.held(raw.recovery,target.campaign,row.code)||!L.barcode(row.code)||typeof row.id!=='string'||!row.id||row.id.length>128||!email||email!==raw.email||
            history.length>=999||gifts.length>=999||gifts.some(r=>r.sourceRedemptionCode===row.code)||
            queue.some(r=>r!==row&&(r.code===row.code&&r.state!=='duplicate'&&r.state!=='error'||r.id===row.id))||
            await L.historyMatcher(history)(row.code))return fail('queue-not-ready');
@@ -152,6 +152,21 @@
         if(!sameFields()||plan.fields.some((f,i)=>f.el.value!==initialValues[i]))return fail('context-changed');
         const consistent=()=>sameFields()&&plan.fields.every(f=>f.el.value===''||f.el.value===value(f));
         if(!consistent())return fail('field-conflict');
+        if(manual&&plan.fields.every(f=>f.el.value===value(f))){
+          // Only ordinary non-submit controls in the unique active step.
+          const emailStep=plan.fields.some(f=>f.kind==='email');
+          if(emailStep)return fail('review-needed');
+          const expected=plan.fields.length?'NEXT':'GET MY BONUS';
+          const buttons=[...plan.step.querySelectorAll('input,button')].filter(el=>
+            el.form===plan.form&&D.actionable(el)&&el.type==='button'&&label(el)===expected);
+          const el=one(buttons);
+          if(!el||el.hasAttribute('formaction')||el.hasAttribute('formmethod')||
+             visibleNodes(plan.form,'input[type="submit"],button:not([type]),button[type="submit"],input[type="checkbox"],input[type="radio"],select,textarea').length||
+             visibleNodes(plan.step,'input:not([type="hidden"]):not([type="button"])').some(n=>!plan.fields.some(f=>f.el===n))||
+             !consistent()||!D.actionable(el))return fail('manual-stage');
+          el.click();
+          return {ok:true,advanced:true};
+        }
         for(const f of plan.fields){
           if(!consistent())return fail(touched?'fields-unverified':'context-changed');
           if(f.el.value===value(f))continue;

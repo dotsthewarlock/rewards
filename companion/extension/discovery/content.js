@@ -64,7 +64,7 @@
         clearPrepared();
         const current=()=>!stopped&&!!syncContext()&&m.documentToken===epoch.token&&document.visibilityState==='visible'&&!document.getElementById('bsp');
         globalThis.RewardsForeground.prepareNext(document,localStorage,navigator.locks,
-          {origin:m.origin,campaign:m.campaign,documentToken:m.documentToken},current).then(reply,()=>reply({ok:false,reason:'fields-unverified'}));
+          {origin:m.origin,campaign:m.campaign,documentToken:m.documentToken},current,m.manual===true).then(reply,()=>reply({ok:false,reason:'fields-unverified'}));
         return true;
       }
       if(m.type===W.contentType('prepareFinal')){
@@ -110,7 +110,11 @@
       },()=>reply({ok:false,reason:'import-unavailable'}));
       return true;
     }
-    reply({report,documentToken:stopped?null:epoch.token,summary:recognized?L.summary(localStorage,report.campaign):null,details:recognized?L.details(localStorage,report.campaign,epoch.token):null,recovery:recognized&&report.stage==='success'?globalThis.RewardsTransactions.pendingSelection(localStorage,report.campaign):null});
+    let held=[];
+    if(recognized)try{
+      held=L.recovery(localStorage.getItem(L.key(report.campaign,'recovery')),report.campaign).held.map(h=>h.code.slice(-4));
+    }catch{held=null;}
+    reply({held,report,documentToken:stopped?null:epoch.token,summary:recognized?L.summary(localStorage,report.campaign):null,details:recognized?L.details(localStorage,report.campaign,epoch.token):null,recovery:recognized&&report.stage==='success'?globalThis.RewardsTransactions.pendingSelection(localStorage,report.campaign):null});
   });
   // Observe only trusted, actionable controls inside the recognized wizard.
   // Record fixed event reasons; never read entered values or arbitrary labels.

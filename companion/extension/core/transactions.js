@@ -6,7 +6,7 @@
   'use strict';
   const D=globalThis.RewardsIdentity,L=globalThis.RewardsLegacy;
   const schema='rewards.pending/1';
-  const names=['queue','history','giftcards','active','lock','email'];
+  const names=['queue','history','giftcards','active','lock','email','recovery'];
   const states=['queued','processing','pending','complete','error','duplicate'];
   const uuid=s=>typeof s==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(s);
   const bounded=(s,n=200)=>typeof s==='string'&&s.length>0&&s.length<=n&&s===s.trim();
@@ -52,6 +52,7 @@
       try{
         if(contextValid(r)!==true)return fail('context-changed');
         const {raw,queue,history,gifts}=cache(storage,r.campaign);
+        if(L.held(raw.recovery,r.campaign,r.code))return fail('duplicate');
         if(occupied(raw.active)||occupied(raw.lock)||queue.some(row=>['pending','processing'].includes(row.state)))return fail('unresolved');
         const matches=queue.filter(row=>row.id===r.queueId);
         if(matches.length!==1||matches[0].code!==r.code||matches[0].state!=='queued'||raw.email!==r.email)return fail('review-changed');

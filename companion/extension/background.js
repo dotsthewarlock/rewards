@@ -83,7 +83,8 @@ async function inspectTab(tabId){
     const report=D.validate(result?.report,origin);
     if(!report)return {ok:false,reason:'unverified-report'};
     const target=report.status==='recognized'&&uuid(result.documentToken)?{tabId,origin,campaign:report.campaign,documentToken:result.documentToken}:null;
-    return {ok:true,report,target,summary:report.status==='recognized'?L.validate(result.summary):null,details:report.status==='recognized'?L.validateDetails(result.details):null,recovery:target&&report.stage==='success'?recoverySelection(result.recovery):null};
+    const held=target&&Array.isArray(result.held)&&result.held.length<=999&&result.held.every(x=>typeof x==='string'&&/^\d{4}$/.test(x))?result.held:null;
+    return {ok:true,report,target,held,summary:report.status==='recognized'?L.validate(result.summary):null,details:report.status==='recognized'?L.validateDetails(result.details):null,recovery:target&&report.stage==='success'?recoverySelection(result.recovery):null};
   }catch{return {ok:false,reason:'content-not-ready'};}
 }
 async function activeTab(){return (await chrome.tabs.query({active:true,currentWindow:true}))[0];}
@@ -125,8 +126,9 @@ function validatePrepared(result,target){
     r.documentToken!==target.documentToken||Object.keys(choice).some(k=>r[k]!==choice[k]))return null;
   return {ok:true,review:T.exactReview(r)};
 }
-const preparationReasons=['context-changed','lock-unavailable','edit-busy','legacy-busy','queue-not-ready','fields-blocked','manual-stage','field-conflict','fields-unverified'];
-const prepareNextTab=target=>scopedOperation(target,W.contentType('prepareNext'),{},r=>{
+const preparationReasons=['review-needed','context-changed','lock-unavailable','edit-busy','legacy-busy','queue-not-ready','fields-blocked','manual-stage','field-conflict','fields-unverified'];
+const prepareNextTab=(target,manual=false)=>scopedOperation(target,W.contentType('prepareNext'),{manual},r=>{
+  if(manual&&r?.ok===true&&r.advanced===true&&Object.keys(r).length===2)return {ok:true,advanced:true};
   if(r?.ok===false&&Object.keys(r).length===2&&preparationReasons.includes(r.reason))return {ok:false,reason:r.reason};
   if(r?.ok===true&&Object.keys(r).length===3&&typeof r.barcode==='boolean'&&typeof r.email==='boolean'&&(r.barcode||r.email))return {ok:true,barcode:r.barcode,email:r.email};
   return null;
@@ -200,7 +202,7 @@ async function handle(m,sender){
   if(m.op==='previewImport')return previewTab(m.target,m.text);
   if(m.op==='editCache')return editTab(m.target,m.edit,m.value);
   if(m.op==='reconcileSuccess')return reconcileTab(m.target,m.attemptId);
-  if(m.op==='prepareNext')return prepareNextTab(m.target);
+  if(m.op==='prepareNext')return prepareNextTab(m.target,m.manual===true);
   if(m.op==='prepareFinal')return prepareTab(m.target);
   if(m.op==='cancelFinal')return cancelTab(m.target,m.attemptId);
   if(m.op==='authorizeFinal')return authorizeTab(m.target,m.attemptId,m.confirmed);

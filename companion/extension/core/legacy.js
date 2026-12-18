@@ -98,7 +98,7 @@
   }
   // Queue removal is a separate, ephemeral review of exact origin-local evidence.
   // Neither the raw snapshot nor full codes leave this core.
-  const removalNames=['queue','history','giftcards','active','lock'];
+  const removalNames=['queue','history','giftcards','active','lock','recovery'];
   const queueSnapshots=new WeakMap(),removalReviews=new WeakMap();
   const sameRaw=(a,b)=>removalNames.every(k=>a[k]===b[k]);
   const occupied=value=>value!==null&&value!=='null';
@@ -111,6 +111,81 @@
       queueSnapshots.set(storage,entry);removalReviews.delete(storage);
     }
     return entry.token;
+  }
+  // Campaign-local recovery journal. Never expose full records to the panel.
+  function recovery(raw,slug){
+    if(raw===null)return {slug,version:1,held:[]};
+    const data=JSON.parse(raw);
+    if(data?.slug!==slug||data.version!==1||!selectionToken(data.generation)||
+       !Array.isArray(data.held)||data.held.length>999||
+       data.held.some(h=>!barcode(h?.code)||!Array.isArray(h.rows)||h.rows.some(r=>r.code!==h.code)||
+         (h.active&&h.active.code!==h.code)||(!h.rows.length&&!h.active)))throw Error('invalid recovery');
+    return data;
+  }
+  function held(raw,slug,code){return recovery(raw,slug).held.some(h=>h.code===code);}
+  async function recoverRun(storage,slug,scope,op,value,current){
+    const raw=readSnapshot(storage,slug,removalNames);
+    if(!selectionToken(scope)||queueSnapshot(storage,slug,scope,raw)!==value.snapshot)return failEdit('stale-selection');
+    const journal=recovery(raw.recovery,slug);
+    const rows=decodeRows(raw.queue),active=JSON.parse(raw.active??'null');
+    const lease=JSON.parse(raw.lock??'null'),now=Date.now();
+    // The caller owns the same Web Lock as v15. Only retire a recognized
+    // expired heartbeat, never an unknown lock or a live owner.
+    if(lease!==null&&(!lease||Object.keys(lease).sort().join()!=='tab,ts'||
+       typeof lease.tab!=='string'||!lease.tab||!Number.isSafeInteger(lease.ts)||
+       lease.ts<=0||now-lease.ts<15000))return failEdit('legacy-busy');
+    if(rows.some(r=>!barcode(r.code)||!states.includes(r.state))||
+       active!==null&&(!barcode(active?.code)||active.attempt&&
+       (active.attempt.code!==active.code||active.attempt.campaign!==slug)))return failEdit('unreadable-cache');
+    const history=decodeRows(raw.history),gifts=decodeRows(raw.giftcards);
+    const row=rows.find(r=>r.code===active?.code);
+    // Exact legacy pre-intent phase only. Presence of an attempt, another
+    // possible outcome or restriction evidence disqualifies automatic requeue.
+    const ready=row&&row.state==='processing'&&row.id&&row.id===active.id&&
+      active.phase==='processing'&&Object.keys(active).sort().join()==='code,id,phase,ts'&&
+      Number.isSafeInteger(active.ts)&&active.ts>0&&active.ts<=now&&
+      row.note===''&&Object.keys(row).every(k=>freshFields.includes(k))&&
+      rows.every(r=>r===row||r.code!==row.code&&r.id!==row.id&&
+        !['processing','pending'].includes(r.state)&&!r.submitted)&&
+      history.every(h=>barcode(h.code)||knownHash(h.h))&&!await historyMatcher(history)(row.code)&&
+      gifts.every(g=>barcode(g.sourceRedemptionCode)&&g.sourceRedemptionCode!==row.code);
+    const blocked=new Set(journal.held.map(h=>h.code));
+    if(active&&!ready)blocked.add(active.code);
+    const clear=op==='clearRun';
+    for(const r of rows){
+      if(!clear&&['complete','error','duplicate'].includes(r.state))continue;
+      if((r!==row||!ready)&&(['pending','processing'].includes(r.state)||r.submitted||r.attempt||
+          r.state==='error'||r.state==='complete'||r.state==='queued'&&!!r.note))blocked.add(r.code);
+    }
+    const retained=[];
+    for(const r of rows){
+      if(clear||blocked.has(r.code))continue;
+      retained.push(ready&&r===row?{...r,state:'queued',updated:now}:r);
+    }
+    for(const code of blocked){
+      const evidence=rows.filter(r=>r.code===code),intent=active?.code===code?active:null;
+      if(!evidence.length&&!intent)continue;
+      const record={code,rows:evidence,active:intent};
+      if(!journal.held.some(h=>JSON.stringify(h)===JSON.stringify(record)))journal.held.push(record);
+    }
+    if(journal.held.length>999)return failEdit('unreadable-cache');
+    journal.generation=crypto.randomUUID();
+    const next=JSON.stringify(journal);
+    recovery(next,slug);
+    function write(name,v){
+      if(!current()||!unchanged(storage,slug,raw))throw Error('changed');
+      checkedWrite(storage,key(slug,name),v);
+      raw[name]=v;
+    }
+    // Write ahead. A partial reset may leave extra holds, never an unguarded
+    // uncertain row. Do not overwrite a concurrent change during recovery.
+    write('recovery',next);
+    write('queue',JSON.stringify(retained));
+    if(raw.active!==null)write('active',null);
+    if(raw.lock!==null)write('lock',null);
+    if(!current()||!unchanged(storage,slug,raw))throw Error('changed');
+    queueSnapshots.delete(storage);
+    return {ok:true};
   }
   function removalBlock(raw,queue,history,gifts){
     if(occupied(raw.lock))return 'locked';
@@ -216,26 +291,28 @@
   }
   // Pure plan: exact strings and v15 duplicate/999 semantics. No IDs, timestamps,
   // merchant interactions, storage writes, or claim authorization.
-  async function planQueueImport(queue,history,text){
+  async function planQueueImport(queue,history,text,blocked=[]){
     const candidates=parseBarcodes(text);
     const known=new Set(queue.filter(r=>r.state!=='error'&&barcode(r.code)).map(r=>r.code));
+    const denied=new Set(blocked.map(h=>h.code));
     const inHistory=historyMatcher(history);
     const additions=[];
     let queued=0,duplicates=0;
     for(const code of candidates.slice(0,Math.max(0,999-queue.length))){
+      if(denied.has(code)){duplicates++;continue;}
       const historical=await inHistory(code);
       const duplicate=historical||known.has(code);
       additions.push({code,state:duplicate?'duplicate':'queued',note:historical?'Already in redemption history':duplicate?'Already in queue':''});
       known.add(code);
       if(duplicate)duplicates++;else queued++;
     }
-    return {additions,queued,duplicates,overflow:candidates.length-additions.length,recognized:candidates.length};
+    return {additions,queued,duplicates,overflow:candidates.length-queued-duplicates,recognized:candidates.length};
   }
   async function previewImport(storage,slug,text){
     try{
       const queue=readRows(storage,slug,'queue'),history=readRows(storage,slug,'history');
       // Draft previews are non-mutating; do not authorize a subsequent write.
-      const {queued,duplicates,overflow,recognized}=await planQueueImport(queue,history,text);
+      const {queued,duplicates,overflow,recognized}=await planQueueImport(queue,history,text,recovery(storage.getItem(key(slug,'recovery')),slug).held);
       return {ok:true,queued,duplicates,overflow,recognized};
     }catch{return {ok:false,reason:'import-unavailable'};}
   }
@@ -258,6 +335,8 @@
     if(op==='saveEmail')return normalizedEmail(value)!==null;
     if(op==='saveClipboard')return typeof value==='boolean';
     const record=value&&typeof value==='object'&&!Array.isArray(value);
+    if(op==='resetRun'||op==='clearRun')return !!record&&selectionToken(value.snapshot)&&
+      (op==='resetRun'?Object.keys(value).length===1:value.confirmed===true&&Object.keys(value).length===2);
     if(op==='previewRemoval')return !!record&&Object.keys(value).length===2&&selectionToken(value.snapshot)&&(value.index===null||validSelection(value.snapshot,value.index));
     if(op==='removeQueue')return !!record&&Object.keys(value).length===2&&selectionToken(value.token)&&value.confirmed===true;
     if(op==='cancelRemoval')return !!record&&Object.keys(value).length===1&&selectionToken(value.token);
@@ -280,6 +359,10 @@
       return await locks.request(editLock,{mode:'exclusive',ifAvailable:true},async lock=>{
         if(!lock)return failEdit('edit-busy');
         if(!contextValid())return failEdit('context-changed');
+        if(op==='clearRun'||op==='resetRun'){
+          attempted=true;
+          return await recoverRun(storage,slug,scope,op,value,contextValid);
+        }
         if(op==='previewRemoval'||op==='removeQueue'){
           const raw=readSnapshot(storage,slug,removalNames);
           const queue=decodeRows(raw.queue),history=decodeRows(raw.history),gifts=decodeRows(raw.giftcards);
@@ -306,7 +389,7 @@
         }
         const indexKey='bs_rewards:slug_index_v1';
         const field=op==='importQueue'?'queue':op==='saveEmail'?'email':'clipboard';
-        const names=[...new Set(['queue','history','active','lock',field])];
+        const names=[...new Set(['queue','history','active','lock','recovery',field])];
         const keys=[...names.map(name=>key(slug,name)),indexKey];
         const raw=Object.fromEntries(keys.map(k=>[k,storage.getItem(k)]));
         const queue=decodeRows(raw[key(slug,'queue')]),history=decodeRows(raw[key(slug,'history')]);
@@ -317,7 +400,7 @@
         if(!Array.isArray(index)||index.some(s=>typeof s!=='string'||!globalThis.RewardsIdentity.slug(s)))return failEdit('unreadable-cache');
         let next,result={ok:true};
         if(op==='importQueue'){
-          const plan=await planQueueImport(queue,history,value);
+          const plan=await planQueueImport(queue,history,value,recovery(raw[key(slug,'recovery')],slug).held);
           const {queued,duplicates,overflow,recognized}=plan;
           result={ok:true,queued,duplicates,overflow,recognized};
           if(!plan.additions.length)return result;
@@ -349,5 +432,5 @@
     if(op==='removeQueue')return input?.ok===true&&Object.keys(input).length===2&&count(input.removed)&&input.removed>0?{ok:true,removed:input.removed}:null;
     return input?.ok===true&&Object.keys(input).length===1?{ok:true}:null;
   }
-  globalThis.RewardsLegacy=Object.freeze({summary,validate,exportRows,validateExport,details,validateDetails,validSelection,revealReward,validateReveal,parseBarcodes,planQueueImport,previewImport,validatePreview,editLock,validEdit,editCache,validateEdit,key,barcode,validSlug,decodeRows,readSnapshot,unchanged,checkedWrite,historyHash,historyMatcher,historyMatches,normalizedEmail});
+  globalThis.RewardsLegacy=Object.freeze({recovery,held,summary,validate,exportRows,validateExport,details,validateDetails,validSelection,revealReward,validateReveal,parseBarcodes,planQueueImport,previewImport,validatePreview,editLock,validEdit,editCache,validateEdit,key,barcode,validSlug,decodeRows,readSnapshot,unchanged,checkedWrite,historyHash,historyMatcher,historyMatches,normalizedEmail});
 })();

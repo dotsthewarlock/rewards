@@ -104,7 +104,7 @@ with TemporaryDirectory() as profile, sync_playwright() as p:
             connected=panel.evaluate("()=>chrome.runtime.sendMessage({type:'companion.workspace',op:'inspect'})")
             if os.environ.get("COMPANION_EXTENSION_DIR") and os.environ.get("GITHUB_SHA"):
                 panel.evaluate("document.querySelector('[data-value=settings]').click()")
-                expect(panel.locator("main")).to_contain_text("0.6.1 Preview")
+                expect(panel.locator("main")).to_contain_text("0.6.2 Preview")
                 panel.get_by_text("Version details",exact=True).evaluate("el=>el.click()")
                 expect(panel.locator("main")).to_contain_text(os.environ["GITHUB_SHA"])
                 expect(panel.get_by_role("link",name="Check for updates")).to_have_attribute("rel","noopener noreferrer")
@@ -185,7 +185,7 @@ with TemporaryDirectory() as profile, sync_playwright() as p:
             with panel.expect_download() as dl:
                 panel.get_by_role("button",name="Export diagnostics").click()
             packet=json.loads(Path(dl.value.path()).read_text())
-            assert packet["provenance"]["exporter"]=={"distribution":"mv3","version":"0.6.1" if os.environ.get("COMPANION_EXTENSION_DIR") and os.environ.get("GITHUB_SHA") else None,"commit":os.environ.get("GITHUB_SHA") if os.environ.get("COMPANION_EXTENSION_DIR") else None}
+            assert packet["provenance"]["exporter"]=={"distribution":"mv3","version":"0.6.2" if os.environ.get("COMPANION_EXTENSION_DIR") and os.environ.get("GITHUB_SHA") else None,"commit":os.environ.get("GITHUB_SHA") if os.environ.get("COMPANION_EXTENSION_DIR") else None}
             assert packet["provenance"]["snapshotTime"]=="first-observed" and packet["provenance"]["eventTime"]=="observation"
             assert packet["provenance"]["captureBuild"]=="unknown-or-mixed"
             assert packet["records"]==saved["records"] and packet["events"]==saved["events"]
@@ -519,6 +519,21 @@ with TemporaryDirectory() as profile, sync_playwright() as p:
         assert page.evaluate("window.submits===0 && JSON.stringify(Object.entries(localStorage).sort())===window.before")
         print("MV3 same-node hidden barcode counterexample: visible/inactive/hidden evidence, silent value change, existing final gate rejects PASS",flush=True)
         ctx.route(FINAL_URL,lambda route:route.fulfill(status=200,content_type="text/html",body=WORKFLOW_FIXTURE))
+        page.goto(FINAL_URL)
+        page.bring_to_front()
+        manual_target=worker.evaluate(lookup,FINAL_URL)["target"]
+        def manual():
+            return worker.evaluate("t=>prepareNextTab(t,true)",manual_target)
+        assert manual()=={"ok":True,"advanced":True}
+        assert manual()=={"ok":True,"barcode":True,"email":False}
+        page.evaluate("document.querySelector('#next').type='submit'")
+        assert not manual()["ok"]
+        page.evaluate("document.querySelector('#next').type='button'")
+        assert manual()=={"ok":True,"advanced":True}
+        assert manual()=={"ok":True,"barcode":True,"email":True}
+        assert manual()["reason"]=="review-needed"
+        assert page.evaluate("window.submits===0 && !document.querySelector('#workflow_data_terms_of_service').checked")
+        print("Manual steps, unsafe submit rejection and consent boundary PASS",flush=True)
         page.goto(FINAL_URL)
         page.bring_to_front()
         inspect=lambda:worker.evaluate("""async id=>{for(let i=0;i<50;i++){const r=await inspectTab(id);if(r.target)return r;await new Promise(r=>setTimeout(r,100));}throw Error('no target')}""",tab)

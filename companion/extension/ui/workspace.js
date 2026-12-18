@@ -14,6 +14,7 @@ const version=marker?.dataset.buildVersion,commit=marker?.dataset.buildCommit;
 const build=/^\d+\.\d+\.\d+$/.test(version||'')&&/^[a-f0-9]{40}$/.test(commit||'')?
   Object.freeze({version,commit,distribution:recording?'Chrome extension':'Bookmarklet'}):null;
 let screen='queue',state=null,serial=0,draft='',preview=null,page=0,historyPage=0,rewardPage=0,browseTab='cards',browseSearch='',inputVersion=0,emailDraft='',editing=false,reviewed=null,removal=null,removalEpoch=0;
+let clearing=null;
 let catalog=null,catalogBusy=false,catalogError=false,diagnosticBusy=false;
 let revealedReward=null,revealEpoch=0,revealTimer=null;
 function hideReward(){revealEpoch++;clearTimeout(revealTimer);revealTimer=null;const shown=!!revealedReward;revealedReward=null;return shown;}
@@ -66,7 +67,7 @@ function render(){
  const r=state?.report,cp=campaignById(r?.campaign);
  $('context').innerHTML='<section class="surface"><strong>'+esc(r?.status==='conflict'?'Campaign mismatch':cp?.name||'No recognized campaign')+'</strong><p>'+esc(r? (r.status==='recognized'?r.campaign+' · ':'')+r.status+' · '+r.stage : state?.ok===false?'Connection unavailable':'Open a supported merchant tab')+'</p></section>';
  $('navigation').innerHTML=['queue','rewards','campaigns','settings'].map(x=>button(x[0].toUpperCase()+x.slice(1),'navigate',{extra:'data-value="'+x+'" '+(screen===x?'aria-current="page"':'')})).join('');
- const body=screen==='queue'?workspaceQueueView({state,cp,draft,preview,page,editing,reviewed,removal}):
+ const body=screen==='queue'?workspaceQueueView({state,recoveryControls:recording,clearing,cp,draft,preview,page,editing,reviewed,removal}):
    screen==='rewards'?workspaceRewardsView({state,browseTab,browseSearch,rewardPage,historyPage,revealedReward}):
    screen==='campaigns'?workspaceCampaignsView({cp,recording,catalog,catalogBusy,catalogError}):
    workspaceSettingsView({state,emailDraft,editing,recording,build,diagnosticBusy});
@@ -81,8 +82,8 @@ function render(){
 async function refresh(){
  if(hideReward())render();
  const n=++serial;
- try{const s=await request('inspect');if(n!==serial||!alive())return;if(reviewed&&(!sameTarget(reviewed.target,s?.target)||JSON.stringify(state?.report)!==JSON.stringify(s?.report)||JSON.stringify(state?.details)!==JSON.stringify(s?.details)||s?.summary?.unresolved))discardReview();if(removal&&(!sameTarget(removal.target,s?.target)||removal.snapshot!==s?.details?.queueSnapshot||s?.summary?.unresolved))discardRemoval();if(!sameTarget(state?.target,s?.target)){draft='';emailDraft='';preview=null;page=0;historyPage=0;rewardPage=0;browseSearch='';inputVersion++;}else if(JSON.stringify(state?.details)!==JSON.stringify(s?.details))preview=null;state=s;}
- catch{if(n!==serial||!alive())return;discardReview();discardRemoval();state={ok:false};draft='';emailDraft='';preview=null;inputVersion++;}
+ try{const s=await request('inspect');if(n!==serial||!alive())return;if(clearing&&(!sameTarget(clearing.target,s?.target)||clearing.snapshot!==s?.details?.queueSnapshot))clearing=null;if(reviewed&&(!sameTarget(reviewed.target,s?.target)||JSON.stringify(state?.report)!==JSON.stringify(s?.report)||JSON.stringify(state?.details)!==JSON.stringify(s?.details)||s?.summary?.unresolved))discardReview();if(removal&&(!sameTarget(removal.target,s?.target)||removal.snapshot!==s?.details?.queueSnapshot||s?.summary?.unresolved))discardRemoval();if(!sameTarget(state?.target,s?.target)){draft='';emailDraft='';preview=null;page=0;historyPage=0;rewardPage=0;browseSearch='';inputVersion++;}else if(JSON.stringify(state?.details)!==JSON.stringify(s?.details))preview=null;state=s;}
+ catch{if(n!==serial||!alive())return;discardReview();discardRemoval();clearing=null;state={ok:false};draft='';emailDraft='';preview=null;inputVersion++;}
  render();
 }
 async function edit(op,value){
@@ -104,7 +105,7 @@ async function edit(op,value){
 }
 root.addEventListener('click',async e=>{
  const target=e.target.closest('[data-action]');if(!target||target.disabled)return;
- if(target.dataset.action==='navigate'){hideReward();discardReview();discardRemoval();screen=target.dataset.value;render();$('workspace').focus();if(screen==='campaigns')await loadCatalog();}
+ if(target.dataset.action==='navigate'){clearing=null;hideReward();discardReview();discardRemoval();screen=target.dataset.value;render();$('workspace').focus();if(screen==='campaigns')await loadCatalog();}
  if(target.dataset.action==='refreshCatalog'&&e.isTrusted&&screen==='campaigns')await loadCatalog(true);
  if(target.dataset.action==='refresh'){discardReview();discardRemoval();await refresh();}
  if(target.dataset.action==='queuePage'){page=Number(target.dataset.value);render();$('workspace').focus();}
@@ -142,13 +143,60 @@ root.addEventListener('click',async e=>{
    $('announcement').textContent=result?.ok&&result.removed===selected.rows.length?result.removed+' queue '+(result.removed===1?'entry removed.':'entries removed.'):(editMessage[result?.reason]||'Removal outcome uncertain. Refresh and inspect before another review.');
    return;
  }
- if(target.dataset.action==='prepareNext'){
+ let manual=false,reviewNow=false,captureId=null;
+ const action=target.dataset.action;
+ if(recording&&['manualNext','resetRun','clearRun','cancelClear','confirmClear'].includes(action)){
+   if(!e.isTrusted||editing||screen!=='queue')return;
+   if(action==='cancelClear'){clearing=null;render();return;}
+   const selected=state?.target,snapshot=state?.details?.queueSnapshot;
+   const notice=msg=>{$('announcement').textContent=msg;};
+   if(action==='clearRun'){
+     if(!selected||!snapshot)return;
+     discardReview();discardRemoval();clearing={target:selected,snapshot};render();return;
+   }
+   if(action==='resetRun'||action==='confirmClear'){
+     if(!selected||!snapshot||action==='confirmClear'&&(!clearing||
+         !sameTarget(clearing.target,selected)||clearing.snapshot!==snapshot))return;
+     if(state.recovery&&state.report?.stage==='success'){
+       clearing=null;render();notice('Inspect and capture the matching success before resetting.');return;
+     }
+     const clear=action==='confirmClear';
+     clearing=null;discardReview();discardRemoval();editing=true;render();
+     let result;
+     try{result=await request('editCache',{target:selected,edit:clear?'clearRun':'resetRun',
+       value:clear?{snapshot,confirmed:true}:{snapshot}});}catch{}
+     if(result?.ok){page=0;preview=null;if(clear)draft='';inputVersion++;}
+     editing=false;await refresh();if(!alive())return;
+     notice(result?.ok?(clear?'Queue cleared.':'Run reset.')+' Check held codes before continuing. No automatic restart.':
+       result?.reason==='legacy-busy'?'Close other redemption tools. A stored owner is still active or unknown.':
+       editMessage[result?.reason]||'Reset not verified. Refresh and check the queue before continuing.');
+     return;
+   }
+   editing=true;await refresh();editing=false;if(!alive()||screen!=='queue'){if(alive())render();return;}
+   render();
+   if(!state?.target||!sameTarget(selected,state.target)||!state.summary?.ok||snapshot!==state.details?.queueSnapshot){
+     notice('Connection or queue changed. Check the refreshed campaign and try Next action again.');return;
+   }
+   if(reviewed){notice('Review the exact claim and confirm separately, or cancel the review.');return;}
+   if(removal){notice('Finish or cancel the removal review first.');return;}
+   if(state.report.stage==='success'){
+     if(!state.recovery){notice('No exact linked success. Preserve this page and check your confirmation.');return;}
+     captureId=state.recovery.attemptId;
+   }else if(state.summary.unresolved||state.details.queueBlock==='locked'){
+     notice('Resolve the current attempt or use Reset run to isolate uncertain codes.');return;
+   }else if(!state.summary.queue.queued){notice('Add redemption codes to the queue.');$('importDraft')?.focus();return;}
+   else if(!state.summary.emailConfigured){screen='settings';render();$('emailDraft')?.focus();notice('Save your email, then return to Queue.');return;}
+   else manual=true;
+ }
+ if(target.dataset.action==='prepareNext'||manual){
    if(!e.isTrusted||editing||!state?.target||state.summary?.unresolved||screen!=='queue')return;
    discardReview();const selected=state.target;
    editing=true;render();
-   let result;try{result=await request('prepareNext',{target:selected});}catch{}
+   let result;try{result=await request('prepareNext',{target:selected,manual});}catch{}
    editing=false;if(!alive())return;
    await refresh();if(!alive()||screen!=='queue')return;
+   if(manual&&result?.ok&&result.advanced){$('announcement').textContent='Ordinary step requested. Check the merchant page.';return;}
+   reviewNow=manual&&result?.reason==='review-needed'&&sameTarget(selected,state?.target)&&!state.summary?.unresolved;
    const message={'manual-stage':'Complete the current merchant step manually, then use Prepare next redemption again.',
      'field-conflict':'A visible field differs from the next ready code or saved email. Nothing overwritten; inspect the page.',
      'queue-not-ready':'Next ready item or saved email could not be verified. Inspect the queue and Settings.',
@@ -159,9 +207,9 @@ root.addEventListener('click',async e=>{
    $('announcement').textContent=result?.ok&&sameTarget(selected,state?.target)?
      (result.barcode&&result.email?'Barcode and email ready.':result.barcode?'Barcode ready.':'Email ready.')+' Check the merchant page and continue manually; nothing submitted.':
      (message[result?.reason]||'Field preparation not confirmed. Inspect the current merchant page before any further action.');
-   return;
+   if(!reviewNow)return;
  }
- if(target.dataset.action==='prepareFinal'){
+ if(target.dataset.action==='prepareFinal'||reviewNow){
    if(!e.isTrusted||editing||!state?.target||state.summary?.unresolved)return;
    discardReview();const selected=state.target,n=serial;
    editing=true;render();
@@ -187,9 +235,9 @@ root.addEventListener('click',async e=>{
    $('announcement').textContent=result?.ok&&result.status==='pending'?'Submission attempted. Await a verified merchant outcome; do not replay.':'Submission not confirmed. Inspect the merchant page and queue before any new authorization; do not retry an unresolved claim.';
    return;
  }
- if(target.dataset.action==='reconcileSuccess'){
+ if(target.dataset.action==='reconcileSuccess'||captureId){
    if(editing||!state?.target||state.report?.stage!=='success'||!state.summary?.unresolved||
-      !state.recovery||target.dataset.value!==state.recovery.attemptId)return;
+      !state.recovery||(captureId||target.dataset.value)!==state.recovery.attemptId)return;
    const selected=state.target,attemptId=state.recovery.attemptId;editing=true;render();
    let result;
    try{result=await request('reconcileSuccess',{target:selected,attemptId});}catch{}
