@@ -1,0 +1,22 @@
+name: Verify immutable testing-only MV3 delivery
+on:
+  push:
+    branches: [companion-v061-mv3]
+    paths: ['testing/mv3/0.6.1/rewards-companion-0.6.1-dev-5fccaae24481-extension.zip']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Verify exact hosted extension and rollback bytes
+        run: |
+          curl --retry 5 --retry-all-errors -fsSL "https://raw.githubusercontent.com/dotsthewarlock/rewards/$GITHUB_SHA/testing/mv3/0.6.1/rewards-companion-0.6.1-dev-5fccaae24481-extension.zip" -o candidate.zip
+          curl --retry 5 --retry-all-errors -fsSL "https://raw.githubusercontent.com/dotsthewarlock/rewards/946ad3bf8b2ef44e507d0db70575bb72d9753fe0/companion/launcher/releases/0.6.0-dev-1713e98e643e/rewards-companion-0.6.0-dev-1713e98e643e-development.zip" -o rollback.zip
+          echo "fd3b10fb78b5e6f3478f05e9914e73c76cf0f584e5966c1b320c14c6be9abf36  candidate.zip" | sha256sum -c -
+          echo "8626b400aa71a66ad5a4c80571c26945b20265caa40d157c621866c836aa18d8  rollback.zip" | sha256sum -c -
+          unzip -tq candidate.zip
+          unzip -tq rollback.zip
+          unzip -p candidate.zip manifest.json | jq -e '.version == "0.6.1" and .manifest_version == 3'
+          unzip -p candidate.zip index.html | grep -q 'data-build-commit="5fccaae244811cadcca1170cbdd32969663afff6"'
