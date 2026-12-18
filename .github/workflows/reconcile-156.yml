@@ -29,6 +29,10 @@ jobs:
               print(path,hashlib.sha256(path.read_bytes()).hexdigest())
               subprocess.run(['git','hash-object',str(path)],check=True)
               subprocess.run(['node','--check',str(path)],check=True)
+          from urllib.parse import quote,unquote
+          bookmark='javascript:'+quote(new.read_text(),safe="~()*!.'-_")+'\n'
+          assert unquote(bookmark[11:-1]).encode()==new.read_bytes()
+          print('Bookmark SHA256',hashlib.sha256(bookmark.encode()).hexdigest())
           if Path('delivery.txt').exists():
               import urllib.request,re
               rev=Path('delivery.txt').read_text().strip()
@@ -38,6 +42,10 @@ jobs:
                   with urllib.request.urlopen(url,timeout=20) as r:
                       assert r.url==url and r.status==200 and r.read()==path.read_bytes()
                   print('Verified HTTPS',path)
+              url=f'https://raw.githubusercontent.com/dotsthewarlock/rewards/{rev}/companion/maintenance/15.6/Rewards-v15.6.bookmarklet.txt'
+              with urllib.request.urlopen(url,timeout=20) as r:
+                  assert r.url==url and r.status==200 and r.read()==bookmark.encode()
+              print('Verified exact testing bookmark')
               quit()
           slug='CA1226VANW'
           prefix='bs_rewards:'+slug+':'
@@ -96,7 +104,7 @@ jobs:
                     if(mode==='write'){
                       const set=Storage.prototype.setItem
                       Storage.prototype.setItem=function(k,v){if(k===key+'history')throw Error('fixture');return set.call(this,k,v)}
-                      window.repair=()=>Storage.prototype.setItem=set
+                      window.repair=()=>{Storage.prototype.setItem=set}
                     }
                     addEventListener('submit',e=>{e.preventDefault();submits++})
                     addEventListener('click',e=>{
@@ -112,7 +120,10 @@ jobs:
                     })
                   }""",[prefix,case,code,entry])
               def run(path=new):
-                  p.add_script_tag(content=path.read_text())
+                  if path==new:
+                      p.evaluate('(bookmark)=>{location.href=bookmark}',bookmark.strip())
+                      p.wait_for_function("window.__BS_REWARDS__?.version==='15.6'")
+                  else: p.add_script_tag(content=path.read_text())
                   p.wait_for_function("document.querySelector('#bsplay')&&!document.querySelector('#bsplay').classList.contains('running')")
               def state():
                   assert not unexpected,unexpected
@@ -151,7 +162,7 @@ jobs:
                   assert len(nav)==int(case in ['normal','fallback','write','spa'])
                   if nav: assert nav[0][1:]==['/'+slug,'complete',1,1,None] and ('top-banner' in nav[0][0])==(case=='fallback')
                   if case=='normal':
-                      before=state();run();assert state()==before
+                      before=state();p.add_script_tag(content=new.read_text());p.wait_for_function("!document.querySelector('#bsplay').classList.contains('running')");assert state()==before
                       p.reload();run();assert p.evaluate("window.__BS_REWARDS__.history.current().length===1 && window.__BS_REWARDS__.queue.current().filter(x=>x.state==='queued').length===7")
               assert not unexpected
               print('Synthetic reconciliation checks passed')
