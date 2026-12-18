@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Rewards Redemption (Testing)
 // @namespace    https://github.com/dotsthewarlock/rewards
-// @version      15.11.1
+// @version      15.11.2
 // @description  Open the v15.11 workspace from Tampermonkey's menu. Testing only.
 // @match        https://getmybonus.ca/*
 // @match        https://cardreward.ca/*
@@ -23,7 +23,7 @@
   const eligible = () => window.top === window && origins.has(location.origin);
   if (!eligible()) return;
   let owner, panel;
-  GM_registerMenuCommand('Open Rewards Redemption 15.11.1', () => {
+  GM_registerMenuCommand('Open Rewards Redemption 15.11.2', () => {
     if (!eligible() || document.visibilityState !== 'visible' || !document.body) return;
     const active = window.__BS_REWARDS__;
     const host = document.getElementById('bsp');
@@ -35,9 +35,9 @@
       return;
     }
     if (owner) return owner.invoke();
-    // Frozen v15.11 starts here. No execution before deliberate menu activation.
+    // v15.11 with stop diagnostics starts here. No execution before deliberate menu activation.
 /*ENGINE*/
-    // End frozen v15.11.
+    // End v15.11.
     owner = window.__BS_REWARDS__;
     panel = document.getElementById('bsp');
   });

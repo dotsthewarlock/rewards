@@ -1,0 +1,28 @@
+      // Only sample after a refusal. Never use observations to authorize action.
+      const refusalState=()=>{
+        if (!binding) return 'no entry link';
+        if (competingEngine()||APPCTL.stopRequested) return 'interrupted';
+        if (document.visibilityState!=='visible') return 'tab inactive';
+        if (location.href!==binding.url) return 'address changed';
+        if (PAGE.slug()!==currentSlug) return 'campaign changed';
+        if (PAGE.root()!==binding.root||PAGE.form()!==binding.form) return 'form changed';
+        const {root,form,serial}=binding;
+        if ($$('.bcr-redemption').length!==1||$$('form#new_workflow_data',root).length!==1||
+            $$('.wizard-serial-number',form).length!==1||$$('.step_active',form).length!==1)
+          return 'ambiguous form or step';
+        if (PAGE.serial()!==serial) return 'field replaced';
+        const step=DOM.activeStep();
+        if (!step||!form.contains(step)||!successVisible(step)) return 'step unavailable';
+        if (binding.bound&&serial.value!==binding.code) return 'barcode mismatch';
+        if (binding.emailStep) return 'email handoff';
+        if (!successVisible(serial)) return 'field hidden';
+        if (!step.contains(serial)||DOM.codeInput()!==serial) return 'entry target changed';
+        if (!binding.bound) return 'entry unconfirmed';
+        return 'transition unverified';
+      };
+      const refuseIdentity=site=>{
+        let reason='check unavailable';
+        try { reason=refusalState(); } catch {}
+        UI.status('Identity stop ['+site+']: '+reason+' — queue preserved. Verify before resuming.','pending');
+        return false;
+      };
