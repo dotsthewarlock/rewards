@@ -123,7 +123,7 @@ jobs:
                     addEventListener('submit',e=>{e.preventDefault();submits++})
                     addEventListener('click',e=>{
                       const link=e.target.closest('a')
-                      if(!link)return
+                      if(!link||link.hasAttribute('download'))return
                       e.preventDefault()
                       const read=k=>JSON.parse(localStorage.getItem(key+k))
                       nav.push([link.className,link.pathname,read('queue')[0].state,read('history')?.length,read('giftcards')?.length,read('active')])
